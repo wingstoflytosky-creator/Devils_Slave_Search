@@ -12,14 +12,32 @@ function dialog(t,html){
  if(!modal.open)modal.showModal();
  modal.scrollTop=0;
 }
-function go(n){limit=30;screenId=Number(n);filter='';if(screenId!==1)query=mode=source='';modal.close();document.body.classList.remove('open');render();window.scrollTo(0,0);if([1,5].includes(screenId)&&!loading&&!Object.keys(status).length)refresh()}
+function go(n){limit=30;screenId=Number(n);filter='';if(screenId!==1)query=mode=source='';modal.close();document.body.classList.remove('open');render();window.scrollTo(0,0);if([1,5].includes(screenId)&&!loading&&db.feeds.some(b=>!(b in status)))refresh()}
 
-const boards=['groww','stripe','figma','cloudflare'];
-const portals=['LinkedIn','Naukri','Indeed','Other'];
+const employers={groww:'Groww',stripe:'Stripe',figma:'Figma',cloudflare:'Cloudflare',gitlab:'GitLab',mongodb:'MongoDB',airbnb:'Airbnb',datadog:'Datadog',coinbase:'Coinbase',rubrik:'Rubrik'};
+const boards=Object.keys(employers);
+function portalLinks(term=''){
+ const q=encodeURIComponent(term.trim());
+ const slug=encodeURIComponent(term.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,''));
+ return {
+ LinkedIn:'https://www.linkedin.com/jobs/'+(q?'search/?keywords='+q:''),
+ Naukri:'https://www.naukri.com/'+(slug?slug+'-jobs':''),
+ Indeed:'https://in.indeed.com/'+(q?'jobs?q='+q:''),
+ Foundit:'https://www.foundit.in/'+(slug?'search/'+slug+'-jobs':''),
+ Internshala:'https://internshala.com/jobs/'+(slug?'keywords-'+slug+'/':''),
+ Shine:'https://www.shine.com/'+(slug?'job-search/'+slug+'-jobs':''),
+ TimesJobs:'https://www.timesjobs.com/'+(q?'candidate/job-search.html?searchType=personalizedSearch&txtKeywords='+q:'')
+ };
+}
+function shortcuts(term){
+ return '<div class="portals">'+Object.entries(portalLinks(term)).map(([n,u])=>link(u,n)).join('')+'</div>';
+}
+const portals=[...Object.keys(portalLinks()),'Other'];
 const key='career.local.v2';
 let db={profile:{name:'',role:'',location:'',skills:'',cv:''},records:{},events:[],providers:['OpenRouter','Groq','Google Gemini'],free:true,auto:true,selected:'',enabled:[]};
 let persist=true,screenId=0,query='',source='',mode='',filter='',timer,limit=30,loading=false;
 try{db=JSON.parse(localStorage.getItem(key))||db}catch{persist=false}
+db.feeds=boards.filter(b=>Array.isArray(db.feeds)&&db.feeds.includes(b));
 const records=db.records,live=new Map(),status={},detailCache=new Map();
 const save=()=>{try{localStorage.setItem(key,JSON.stringify(db));persist=true}catch{persist=false}};
 function done(msg){save();modal.close();render();toast(persist?msg:'Browser storage unavailable. Edits are temporary.')}
@@ -49,10 +67,25 @@ async function api(board,path=''){
  if(!r.ok)throw Error();
  return r.json()
 }
-async function refresh(){
+function chooseFeeds(next){
+ if(loading)return;
+ db.feeds=boards.filter(b=>next.includes(b));
+ for(const board of boards)if(!db.feeds.includes(board)){
+ delete status[board];
+ for(const [id,j] of live)if(j.board===board)live.delete(id);
+ }
+ save();source='';limit=30;
+ if(!persist)toast('Browser storage is unavailable. This selection lasts until reload.');
+ if(db.feeds.length)refresh(db.feeds.filter(b=>typeof status[b]!=='number'));
+ else render();
+}
+function connectButton(){
+ return button('connectAll',ic('plug')+'Connect all','primary');
+}
+async function refresh(which=db.feeds){
  if(loading)return; if($("#search input"))query=$("#search input").value;
  loading=true;render();
- await Promise.all(boards.map(async board=>{
+ await Promise.all(which.map(async board=>{
  try{
  const {jobs}=await api(board);if(!Array.isArray(jobs))throw Error();
  const rows=[];
@@ -125,6 +158,7 @@ function settings(){
 function render(){
  shell();
  $('main').innerHTML=[dashboard,list,list,list,profile,platforms,settings][screenId]()+`<footer>${persist?'Data stays in this browser. Use Settings to export a backup.':'Storage unavailable. Changes last until reload.'}</footer>`;
+ if(loading)document.querySelectorAll('[data-action=feed],[data-action=connectAll],[data-action=disconnectAll],[data-action=refresh]').forEach(b=>b.disabled=true);
 }
 function editEvent(id){
  const [date,time,title,co]=db.events[id]||['','','',''];
@@ -134,7 +168,7 @@ function editEvent(id){
 const savedIds=()=>Object.keys(records).filter(id=>records[id].saved);
 const tracked=()=>Object.keys(records).filter(id=>records[id].stage);
 const add=()=>button('add',ic('plus')+'Add job','primary');
-const info=()=>loading?'Checking employer boards…':live.size+' openings from '+Object.values(status).filter(n=>typeof n==='number').length+' of '+boards.length+' employer boards';
+const info=()=>!db.feeds.length?'No public feeds connected':loading?'Checking employer boards…':live.size+' openings from '+Object.values(status).filter(n=>typeof n==='number').length+' of '+db.feeds.length+' connected feeds';
 function row(id){
  const j=job(id),r=records[id],star=r?.saved;
  return `<div class="job">${button('detail',logo(j.co)+`<span class="jobtext"><b>${esc(j.title)}</b><span>${esc(j.co)} · ${esc(j.place)}</span></span>`,'jobmain',id)}
@@ -154,7 +188,7 @@ function dashboard(){
  ${!name?'<div class="setting">'+button('nav','Set your role and skills to rank jobs','link',4)+'</div>':''}
  ${mine.reverse().slice(0,limit).map(row).join('')||empty('Jobs you add, save or track will appear here.')}
  ${mine.length>limit?button('more','Show more','link'):''}
- <div class="setting">${add()}${button('nav','Browse openings','link',1)}</div></section>
+ <div class="setting">${add()}${db.feeds.length?button('nav','Browse openings','link',1):button('nav','Connect job sources','link',5)}</div></section>
  <section class="panel"><div class="heading"><h2>Schedule</h2>${mini('event','plus','','Add event','border')}</div>${events()}</section></div>`;
 }
 function list(){
@@ -163,9 +197,10 @@ function list(){
  const j=job(id),text=[j.title,j.co,j.place,j.work,j.tags,j.desc].join(' ').toLowerCase();
  return (!mode||mode===j.work)&&(!source||source===j.source)&&words.every(w=>text.includes(w));
  });
- const filters=screenId===1?`${search()}<div class="filters">${dropdown('mode','All work modes',['Remote','Hybrid','On-site'],mode)}${dropdown('source','All sources',[...new Set(all().map(id=>job(id).source))].sort(),source)}${button('resetfilters','Clear','link')}${button('refresh','Refresh','link')}</div>`:screenId===3?`<div class="filters">${dropdown('filter','All stages',stages,filter)}</div>`:'';
+ const filters=screenId===1?`${search()}<div class="filters">${dropdown('mode','All work modes',['Remote','Hybrid','On-site'],mode)}${dropdown('source','All sources',[...new Set(all().map(id=>job(id).source))].sort(),source)}${button('resetfilters','Clear','link')}${db.feeds.length?button('refresh','Refresh','link'):''}${db.feeds.length<boards.length?connectButton():''}${button('nav','Manage sources','link',5)}</div>
+ <details class="panel portalsBox"><summary>Search on other job portals</summary><p>Opens the portal in a new tab with your submitted search terms. Sign in there if required.</p>${shortcuts(query)}</details>`:screenId===3?`<div class="filters">${dropdown('filter','All stages',stages,filter)}</div>`:'';
  return intro(nav[screenId][0],['',info()+'. Search titles, companies, locations and loaded descriptions.','Bookmarked listings on this device.','Track your progress here. Submit applications on the employer’s site.'][screenId])+filters+
- `<section class="panel list"><div class="heading"><h2>${ids.length} ${screenId===3?'application':'job'}${ids.length===1?'':'s'}</h2>${add()}</div>${ids.slice(0,limit).map(row).join('')||empty(screenId===1&&loading?'Loading openings…':screenId===3?'No applications tracked for this view.':screenId===2?'No saved jobs yet.':'No matching jobs. Try another search or add a job.') }
+ `<section class="panel list"><div class="heading"><h2>${ids.length} ${screenId===3?'application':'job'}${ids.length===1?'':'s'}</h2>${add()}</div>${ids.slice(0,limit).map(row).join('')||empty(screenId===1&&!db.feeds.length?'Select Connect all to search all ten public job feeds.':screenId===1&&loading?'Loading openings…':screenId===3?'No applications tracked for this view.':screenId===2?'No saved jobs yet.':'No matching jobs. Try another search or add a job.') }
  ${ids.length>limit?'<div class="setting">'+button('more','Show more','border')+'</div>':''}</section>`;
 }
 const area=(n,t,v='',rows=5)=>`<label>${t}<textarea name="${n}" rows="${rows}" maxlength="30000">${esc(v)}</textarea></label>`;
@@ -176,10 +211,21 @@ function profile(){
  <label>Load CV text (.txt or .md)<input type="file" id="cvfile" accept=".txt,.md"></label>${area('cv','CV or experience summary',p.cv,9)}<button class="primary">Save profile</button></form>`;
 }
 function platforms(){
- return intro('Job sources','Public job listings from Greenhouse. Searches run in your browser.')+
- `<section class="panel"><div class="heading"><h2>Employer boards</h2>${button('refresh','Refresh','link')}</div>${loading?empty('Loading openings…'):[...new Set([...live.values()].map(j=>j.co))].sort().map(co=>`<div class="setting"><b>${esc(co)}</b>${button('platform',[...live.values()].filter(j=>j.co===co).length+' openings','link',esc(co))}</div>`).join('')||empty('No current listings available.')}</section>
- <section class="panel"><div class="heading"><h2>Other portals</h2>${add()}</div><div class="setting"><p>Open the portal, then add a listing by hand. Accounts are not connected.</p></div>
- ${[['LinkedIn','https://www.linkedin.com/jobs/'],['Naukri','https://www.naukri.com/'],['Indeed','https://in.indeed.com/']].map(([n,u])=>`<div class="setting">${n}${link(u,'Open portal')}</div>`).join('')}</section>`;
+ const cards=boards.map(b=>{
+ const connected=db.feeds.includes(b),count=status[b];
+ const co=[...live.values()].find(j=>j.board===b)?.co;
+ const state=!connected?'Not connected':loading?'Checking…':typeof count==='number'?count+' openings':'Unavailable · retry with Refresh';
+ return `<div class="setting"><div><b>${esc(employers[b])}</b><span class="time">${state}</span></div><div class="actions">
+ ${co?button('platform','View jobs','link',esc(co)):''}
+ ${button('feed',connected?'Disconnect':'Connect','border',b)}</div></div>`;
+ }).join('');
+ return intro('Job sources','Connect ten public employer feeds in one click. Your choices stay in this browser. No API keys or passwords are needed.')+
+ `<section class="panel feeds"><div class="setting"><div><h2>Public job feeds</h2><p>${info()}</p></div>
+ <div class="actions">${db.feeds.length?button('disconnectAll','Disconnect all','link'):''}
+ ${db.feeds.length<boards.length?connectButton():button('refresh','Refresh','primary')}
+ ${db.feeds.length?button('nav','Search jobs','border',1):''}</div></div>
+ <div class="feedgrid">${cards}</div></section>
+ <section class="panel portalsBox"><h2>Job portals</h2><p>These open separately. Use the portal’s own sign-in and add any listing you want to track.</p>${shortcuts('')}<div class="actions">${add()}</div></section>`;
 }
 function addJob(){
  dialog('Add a job',`<form id="add">${field('title','Job title','') }${field('co','Company','')}${field('place','Location','')}
@@ -195,7 +241,7 @@ async function detail(id){
  <div id="analysis"></div><div class="actions">${button('resume','Resume','border',id)}${button('letter','Cover letter','border',id)}${button('forget','Remove local data','link',id)}</div><p class="description" id="description"></p>`);
  const node=$('#description');
  node.textContent='Loading description…';
- if(!j.manual&&!j.desc){
+ if(!j.manual&&!j.desc&&db.feeds.includes(j.board)){
  try{
  const data=await api(j.board,'/'+id.split('-')[1]);j.desc=plain(data.content);detailCache.set(id,j.desc);
  if(records[id]){records[id].job=j;save()}
@@ -257,11 +303,14 @@ document.addEventListener('click',e=>{
  case 'erase':delete records[id];done('Local job data removed');break;
  case 'add':addJob();break;
  case 'more':limit+=30;render();break;
+ case 'connectAll':chooseFeeds(boards);break;
+ case 'disconnectAll':chooseFeeds([]);break;
+ case 'feed':chooseFeeds(db.feeds.includes(id)?db.feeds.filter(b=>b!==id):db.feeds.concat(id));break;
  case 'refresh':refresh();break;
  case 'event':editEvent(id);break;
  case 'delete':db.events.splice(i,1);done('Event deleted');break;
  case 'resetfilters':mode=query=source='';render();break;
- case 'platform':source=id;go(1);break;
+ case 'platform':query=mode='';source=id;go(1);break;
  case 'move':[db.providers[i-1],db.providers[i]]=[p,db.providers[i-1]];save();render();break;
  case 'enable':if(db.auto)db.enabled=db.enabled.includes(p)?db.enabled.filter(x=>x!==p):db.enabled.concat(p);else db.selected=p;save();render();break;
  case 'export':download('career-backup.json',JSON.stringify(db,null,2));break;

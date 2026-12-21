@@ -142,3 +142,16 @@ form select{padding:10px;border:1px solid var(--line);border-radius:7px;backgrou
 #printout{display:none}
 @media print{body>*:not(#printout){display:none!important}#printout{display:block;color:#111;background:white;white-space:pre-wrap;overflow-wrap:anywhere;font:11pt/1.45 Arial}body{background:white}}
 @media(max-width:570px){.jobmeta{white-space:normal}.setting .primary,.setting .border{padding-inline:10px}.hero h1{max-width:100%}}
+.feeds .actions{margin:0;align-items:center}
+.feedgrid,.portals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.feedgrid .setting{border-top:1px solid var(--line);padding:16px}
+.feedgrid .setting:nth-child(odd){border-right:1px solid var(--line)}
+.feedgrid .actions{gap:10px}
+.feeds .setting{flex-wrap:wrap}
+.portalsBox{padding:20px;margin-bottom:18px}
+.portalsBox p{margin:10px 0 16px}
+.portalsBox summary{cursor:pointer;color:var(--gold)}
+.portals{gap:10px;grid-template-columns:repeat(auto-fit,minmax(142px,1fr))}
+.portals a{justify-content:space-between}
+button:disabled{opacity:.55;cursor:wait}
+@media(max-width:1140px){.feedgrid{grid-template-columns:1fr}.feedgrid .setting:nth-child(odd){border-right:0}}
