@@ -1,15 +1,17 @@
-# Devil’s AI Career
+# Be My Slave · Devil’s AI Career
 
-This static web preview uses fictional job listings, sample match scores and a sample career profile. Search, bookmarks, application stages, notes, calendar events and provider preferences work in the browser. Changes are saved in local storage. Use **Settings → Reset preview** to restore the examples.
+[Career workspace](https://bemyslave.devilsbookmark.com) for Cloudflare Pages. Serve the repository root on main with no build command. For development use a local HTTP server on localhost.
 
-The LLM API pool demonstrates selection, ordering and free-only filtering. It accepts no keys and sends no inference requests. The preview does not log in to job portals, submit applications or sync with a database. Use sample information only.
+## Job discovery
 
-## Cloudflare Pages
+The browser fetches public Greenhouse job lists from Groww, Stripe, Figma and Cloudflare. Opening a role retrieves the description on demand. Each request has a timeout and individual board failures leave other results available. Confirm availability on the original listing. Search uses job titles, company, location, work mode and descriptions already loaded. Ranking uses role keywords, preferred city and literal skill matches, with recency as the tiebreaker. A missing skill mention is not a disqualification.
 
-Use the `main` branch with the repository root as the site directory. Choose no framework, leave the build command empty and set the output directory to `/`. All fonts, icons and imagery are bundled. The `_headers` file applies the preview's security and indexing settings.
+Add a job by hand to track listings from other portals. External links open in a new tab. Application stages are personal notes, never proof of submission.
 
-## Local preview
+## Documents and privacy
 
-Run `python3 -m http.server 8000 --bind 127.0.0.1` in the repository root and open [the local dashboard](http://127.0.0.1:8000/).
+Profiles accept pasted text or .txt and .md files. Templates use profile data and matched skills. An optional browser LanguageModel action appears on supported devices with an available model. Verify generated text before use. Export as text or print to PDF. Cloud provider preferences are local only. No API keys, account sessions or server-side AI calls.
 
-Third-party license notices are in [assets/licenses.txt](assets/licenses.txt).
+The current browser profile stores saved job snapshots, profile text, drafts, stages, events, notes and settings in localStorage under career.local.v2. The previous fictional demo data is separate. Avoid shared devices. Clearing site data removes these records. Settings exports a JSON copy for offline reference. No cross-device sync. The browser contacts Greenhouse for public job information and does not send profile text to those boards.
+
+Bundled asset notices are in [assets/licenses.txt](assets/licenses.txt).
