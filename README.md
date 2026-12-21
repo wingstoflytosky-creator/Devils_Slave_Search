@@ -4,7 +4,9 @@
 
 ## Job discovery
 
-The dashboard only shows saved and tracked records. Search Jobs reads 18 public feeds across Greenhouse, Lever, Ashby, Arbeitnow, Jobicy, Remote OK and Remotive. Public results are limited to published feed pages. Job Sources manages the selection. Aggregator feeds are cached locally for one hour, or six hours for Remotive, whose listings are delayed. Greenhouse details load when opened.
+The dashboard only shows saved and tracked records. Search Jobs reads 22 public feeds across Greenhouse, Lever, Ashby, Arbeitnow, Jobicy, Remote OK and Remotive. Public results are limited to published feed pages. Job Sources manages the selection. Aggregator feeds are cached locally for one hour, or six hours for Remotive, whose listings are delayed. Greenhouse details load when opened.
+
+Multi-location postings include secondary locations. Broader remote matches are shown separately from city listings. Paytm Payments Services is scoped to Kolkata.
 
 Use the platform filter separately from the company filter. Work mode, employment type and seniority use available metadata and title cues. Missing data is excluded by the relevant filter. Salary disclosure is not currency conversion. Apply opens the original listing and does not mark anything as submitted.
 

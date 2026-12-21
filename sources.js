@@ -7,8 +7,10 @@ const networks={
  remotive:['Remotive','https://remotive.com/api/remote-jobs',360],
  notion:['Ashby','https://api.ashbyhq.com/posting-api/job-board/notion?includeCompensation=true',60]
 };
-const leverNames={meesho:'Meesho',cred:'CRED',paytm:'Paytm'};
+const leverNames={meesho:'Meesho',cred:'CRED',paytm:'Paytm',drivetrain:'Drivetrain',paytmpayments:'Paytm Payments Services'};
 for(const slug of Object.keys(leverNames))networks[slug]=['Lever','https://api.lever.co/v0/postings/'+slug+'?mode=json',60];
+networks.paytmpayments[1]+='&location=Kolkata%2C%20West%20Bengal';
+networks.ema=['Ashby','https://api.ashbyhq.com/posting-api/job-board/ema',60];
 const platformNames=['Greenhouse',...new Set(Object.values(networks).map(x=>x[0]))];
 const platformOf=j=>j.manual?(j.source||'Other'):(networks[j.board]?.[0]||'Greenhouse');
 const badges={'Remote OK':'RO',Greenhouse:'G',Jobicy:'J',Arbeitnow:'A',Remotive:'R',Ashby:'A',LinkedIn:'in',Indeed:'i',Naukri:'N'};
@@ -39,24 +41,24 @@ async function publicRows(board){
  const data=await reply.json();
  const items=name==='Lever'?data.map(x=>({
   ...x,title:x.text,url:x.hostedUrl,company:leverNames[board],jobType:x.categories?.commitment,
-  location:[x.categories?.location,x.country==='IN'?'India':x.country].filter(Boolean).join(', '),
+  location:[...new Set([x.categories?.location,...(x.categories?.allLocations||[]),x.country==='IN'?'India':x.country].filter(Boolean))].join('; '),
   descriptionPlain:[x.descriptionPlain,...(x.lists||[]).map(l=>l.text+'\n'+plain(l.content)),x.additionalPlain].filter(Boolean).join('\n\n')
  })):board==='remoteok'?data.slice(1):board==='arbeitnow'?data.data:data.jobs;
  if(!Array.isArray(items))throw Error('Invalid feed');
  const rows=[],seen=new Set();
  for(const x of items){
   if(x.isListed===false||Date.parse(x.expiryDate)<Date.now())continue;
-  const title=x.title||x.jobTitle||x.position,co=board==='notion'?'Notion':x.companyName||x.company_name||x.company;
+  const title=x.title||x.jobTitle||x.position,co=board==='ema'?'Ema':board==='notion'?'Notion':x.companyName||x.company_name||x.company;
   const url=safe(x.url||x.jobUrl),key=x.id||x.slug;
   if(!url||!title||!co||!key||seen.has(url))continue;
   seen.add(url);
-  const id=board+'-'+encodeURIComponent(String(key)),place=x.location||x.jobGeo||x.candidate_required_location||'Location unspecified';
-  const work=name==='Lever'?({onsite:'On-site',remote:'Remote',hybrid:'Hybrid'}[x.workplaceType]||''):board==='notion'?x.workplaceType:board==='arbeitnow'?(x.remote?'Remote':''):'Remote';
+  const id=board+'-'+encodeURIComponent(String(key)),place=[x.location||x.jobGeo||x.candidate_required_location,...(x.secondaryLocations||[]).map(l=>l.location)].filter(Boolean).join('; ')||'Location unspecified';
+  const work=name==='Lever'?({onsite:'On-site',remote:'Remote',hybrid:'Hybrid'}[x.workplaceType]||''):name==='Ashby'?x.workplaceType:board==='arbeitnow'?(x.remote?'Remote':''):'Remote';
   const salary=x.salary||pay(x.salaryMin,x.salaryMax,x.salaryCurrency,x.salaryPeriod)||pay(x.salary_min,x.salary_max)||x.compensation?.compensationTierSummary||'';
   const time=name==='Lever'?Number(x.createdAt):x.created_at?Number(x.created_at)*1000:Date.parse(x.pubDate||x.date||x.publication_date||x.publishedAt);
   const desc=(x.descriptionPlain||plain(x.jobDescription||x.description||'')).slice(0,14000);
   rows.push([id,{id,title,co,place,url,work,time:time||0,posted:time||0,desc,board,source:name,
-   tags:[x.category,x.tags,x.jobIndustry].flat().filter(Boolean).join(' '),salary,
+   tags:[x.category,x.tags,x.jobIndustry,x.categories?.department,x.categories?.team].flat().filter(Boolean).join(' '),salary,
    type:jobType([x.jobType,x.job_types,x.job_type,x.employmentType,title].join(' ')),level:levelOf([x.jobLevel,title].join(' '))}]);
  }
  return rows;

@@ -14,20 +14,22 @@ function dialog(t,html){
 }
 function go(n){limit=30;screenId=Number(n);filter='';if(screenId!==1)resetSearch();modal.close();document.body.classList.remove('open');render();window.scrollTo(0,0);if([1,5].includes(screenId)&&!loading&&db.feeds.some(b=>!(b in status)))refresh()}
 
-const employers={groww:'Groww',stripe:'Stripe',figma:'Figma',cloudflare:'Cloudflare',gitlab:'GitLab',mongodb:'MongoDB',airbnb:'Airbnb',datadog:'Datadog',coinbase:'Coinbase',rubrik:'Rubrik'};
+const employers={groww:'Groww',stripe:'Stripe',figma:'Figma',cloudflare:'Cloudflare',gitlab:'GitLab',mongodb:'MongoDB',airbnb:'Airbnb',datadog:'Datadog',coinbase:'Coinbase',rubrik:'Rubrik',canonical:'Canonical'};
 const greenhouse=Object.keys(employers);
-Object.assign(employers,{arbeitnow:'Arbeitnow',jobicy:'Jobicy',remoteok:'Remote OK',remotive:'Remotive',notion:'Notion · Ashby'});
+Object.assign(employers,{arbeitnow:'Arbeitnow',jobicy:'Jobicy',remoteok:'Remote OK',remotive:'Remotive',notion:'Notion · Ashby',ema:'Ema · Ashby'});
 for(const [slug,company] of Object.entries(leverNames))employers[slug]=company+' · Lever';
 const boards=Object.keys(employers);
 let facets={};
 const resetSearch=()=>{query=source=mode='';facets={};limit=30};
-function portalLinks(term=''){
+function portalLinks(term='',city='',remote=false){
+ const where=encodeURIComponent(city.trim());
+ const citySlug=city.trim().toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
  const q=encodeURIComponent(term.trim());
  const slug=encodeURIComponent(term.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,''));
  return {
- LinkedIn:'https://www.linkedin.com/jobs/'+(q?'search/?keywords='+q:''),
- Naukri:'https://www.naukri.com/'+(slug?slug+'-jobs':''),
- Indeed:'https://in.indeed.com/'+(q?'jobs?q='+q:''),
+ LinkedIn:'https://www.linkedin.com/jobs/'+(q||where?'search/?keywords='+q+(where?'&location='+where:'')+(remote?'&f_WT=2':''):''),
+ Naukri:'https://www.naukri.com/'+(slug||citySlug?(slug?slug+'-':'')+'jobs'+(citySlug?'-in-'+citySlug:''):''),
+ Indeed:'https://in.indeed.com/'+(q||where?'jobs?q='+q+(where?'&l='+where:''):''),
  Foundit:'https://www.foundit.in/'+(slug?'search/'+slug+'-jobs':''),
  Internshala:'https://internshala.com/jobs/'+(slug?'keywords-'+slug+'/':''),
  Shine:'https://www.shine.com/'+(slug?'job-search/'+slug+'-jobs':''),
@@ -42,8 +44,10 @@ const key='career.local.v2';
 let db={profile:{name:'',role:'',location:'',skills:'',cv:''},records:{},events:[],providers:['OpenRouter','Groq','Google Gemini'],free:true,auto:true,selected:'',enabled:[]};
 let persist=true,screenId=0,query='',source='',mode='',filter='',timer,limit=30,loading=false;
 try{db=JSON.parse(localStorage.getItem(key))||db}catch{persist=false}
-if(!Array.isArray(db.feeds)||(!db.feedVersion&&greenhouse.every(b=>db.feeds.includes(b))))db.feeds=boards.slice();
-db.feedVersion=2;
+if(!Array.isArray(db.feeds)||(!db.feedVersion&&greenhouse.filter(b=>b!=="canonical").every(b=>db.feeds.includes(b))))db.feeds=boards.slice();
+const additions=['drivetrain','paytmpayments','canonical','ema'];
+if(db.feedVersion===2&&boards.every(b=>additions.includes(b)||db.feeds.includes(b)))db.feeds=boards.slice();
+db.feedVersion=3;
 db.feeds=boards.filter(b=>db.feeds.includes(b));
 const records=db.records,live=new Map(),status={},detailCache=new Map();
 const save=()=>{try{localStorage.setItem(key,JSON.stringify(db));persist=true}catch{persist=false}};
@@ -105,7 +109,7 @@ async function refresh(which=db.feeds){
  const id=board+'-'+x.id,place=x.location?.name||'Location unspecified';
  const meta=(x.metadata||[]).filter(m=>/workplace|work mode|employment type|job type|seniority/i.test(m.name)).map(m=>m.value).join(' ');
  const workText=meta+' '+place+' '+x.title;
- const work=/hybrid/i.test(workText)?'Hybrid':/remote/i.test(workText)?'Remote':/on.site/i.test(workText)?'On-site':'';
+ const work=/hybrid/i.test(workText)?'Hybrid':/remote|home.based|work from home/i.test(workText)?'Remote':/on.site/i.test(workText)?'On-site':'';
  rows.push([id,{id,co,title:x.title,place,work,url,time:Date.parse(x.updated_at)||Date.parse(x.first_published)||0,board,source:'Greenhouse',posted:Date.parse(x.first_published)||0,type:jobType(meta+' '+x.title),level:levelOf(meta+' '+x.title),desc:detailCache.get(id)||records[id]?.job.desc||''}]);
  }
  }
@@ -139,7 +143,7 @@ function shell(){
  document.title=nav[screenId][0]+' · Be My Slave';
 }
 function search(){
- return `<form class="search" id="search">${ic('search')}<input name="q" aria-label="Search jobs" placeholder="Role, company or keyword" value="${esc(query)}" maxlength="100">${screenId===1&&!portals.includes(source)?`<input name="city" placeholder="City or country" aria-label="City or country" value="${esc(facets.city)}" maxlength="90">`:''}<button class="primary">Search jobs</button></form>`;
+ return `<form class="search" id="search">${ic('search')}<input name="q" aria-label="Search jobs" placeholder="Role, company or keyword" value="${esc(query)}" maxlength="100">${screenId===1&&(!portals.includes(source)||['LinkedIn','Naukri','Indeed'].includes(source))?`<input name="city" placeholder="City or country" aria-label="City or country" value="${esc(facets.city)}" maxlength="90">`:''}<button class="primary">Search jobs</button></form>`;
 }
 const empty=t=>`<div class="empty">${t}</div>`;
 function events(){
@@ -215,27 +219,76 @@ function jobsFilters(){
  const extra=external?'':dropdown('mode','Work mode',['Remote','Hybrid','On-site'],mode)+Object.entries(facetsMap).map(([k,[label,values]])=>dropdown(k,label,values,facets[k])).join('')+dropdown('company','Company',companies,facets.company);
  return `<section class="finder panel">${search()}<div class="filters">${select}${extra}${button('resetfilters','Clear all','link')}</div></section>`;
 }
+
+const indianCities=new Set('kolkata|calcutta|howrah|mumbai|bombay|delhi|new delhi|bengaluru|bangalore|chennai|madras|pune|hyderabad|gurgaon|gurugram|noida|ahmedabad|kochi|jaipur|patna|durgapur|siliguri|bhubaneswar|lucknow|indore|nagpur|chandigarh|surat|coimbatore|west bengal'.split('|'));
+const normalPlace=v=>v.toLowerCase().replace(/\bcalcutta\b/g,'kolkata').replace(/\bbangalore\b/g,'bengaluru').replace(/\bbombay\b/g,'mumbai').replace(/\bgurgaon\b/g,'gurugram').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+function cityMatch(j,city){
+ if(!city)return true;
+ const place=normalPlace(j.place);
+ if((' '+place+' ').includes(' '+city+' '))return true;
+ if(indianCities.has(city)&&(' '+normalPlace(j.title)+' ').includes(' '+city+' '))return true;
+ return false;
+}
+function remoteScope(j,city){
+ if(j.work!=='Remote'||!city)return '';
+ const locations=j.place.toLowerCase().split(/[;|•]/).map(normalPlace);
+ const only=loc=>loc.replace(/\b(remote|home based|work from home|anywhere in|pan|fully)\b/g,'').trim();
+ if(locations.some(l=>/^(worldwide|anywhere|global|anywhere in the world)$/.test(only(l))))return 'Worldwide';
+ if(!indianCities.has(city)&&city!=='india')return '';
+ if(/\b(mumbai|delhi|bengaluru|bangalore|pune|hyderabad|chennai)\b/i.test(j.title))return '';
+ if(locations.some(l=>only(l)==='india'&&(locations.length===1||/\bremote\b/.test(l))))return 'India';
+ if(/^(india|remote india|india remote)( india)?$/.test(normalPlace(j.place)))return 'India';
+ return '';
+}
+function keywordMatch(j,words){
+ const title=[j.title,j.tags].join(' ').toLowerCase();
+ const text=[title,j.co,j.place,j.work,j.desc].join(' ').toLowerCase();
+ if(words.join(' ')==='business development')return /\b(bdr|biz dev|business[ -]development)\b/i.test(title);
+ return words.every(w=>{
+  if(w==='dev')return /\b(dev|devs|developers?|devops|software engineer|software development|web development|programmer)\b/i.test(title);
+  if(w==='sale'||w==='sales')return /\bsales?\b/.test(title);
+  return text.includes(w);
+ });
+}
+function cityLinks(){
+ const links=portalLinks(query,facets.city,mode==='Remote');
+ return '<div class="filters">'+['LinkedIn','Naukri','Indeed'].map(n=>link(links[n],n)).join('')+'</div>';
+}
 function list(){
  const words=query.trim().toLowerCase().split(/\s+/),find=screenId===1;
  const external=find&&portals.includes(source);
  const top=intro(nav[screenId][0],['',external?'Search directly on the selected portal.':info()+'. Filters use published details and job titles.','Bookmarked listings on this device.','Track your progress here. Apply on the original listing.'][screenId]);
  const controls=find?jobsFilters():screenId===3?`<div class="filters">${dropdown('filter','All stages',stages,filter)}</div>`:'';
- if(external)return top+controls+`<section class="panel"><div class="setting"><div><h2>${esc(source)}</h2><p>Results open on ${esc(source)}. This site has no direct feed for this portal.</p></div>${link(portalLinks(query)[source],'Search on '+source)}</div></section>`;
- const seen=new Set();
+ if(external)return top+controls+`<section class="panel"><div class="setting"><div><h2>${esc(source)}</h2><p>Results open on ${esc(source)}. This site has no direct feed for this portal.</p></div>${link(portalLinks(query,facets.city,mode==='Remote')[source],'Search on '+source)}</div></section>`;
+ const seen=new Set(),wide=[],city=normalPlace(facets.city||"");
  const ids=screenId===2?savedIds():screenId===3?tracked().filter(id=>!filter||records[id].stage===filter):ranked().filter(id=>{
  const j=live.get(id);if(!j||seen.has(j.url))return false;
- const text=[j.title,j.co,j.place,j.work,j.tags,j.desc].join(' ').toLowerCase();
+
  if(mode&&mode!==j.work||source&&source!==platformOf(j)||facets.company&&facets.company!==j.co||facets.pay&&!j.salary)return false;
  if(facets.age&&(!j.posted||Date.now()-j.posted>ages[facets.age]*86400000))return false;
  if(['type','level'].some(k=>facets[k]&&facets[k]!==j[k]))return false;
- if(!words.every(w=>text.includes(w))||!String(j.place).toLowerCase().includes((facets.city||'').trim().toLowerCase()))return false;
+ if(!keywordMatch(j,words))return false;
+ if(!cityMatch(j,city)){
+  if((!mode||mode==='Remote')&&remoteScope(j,city)){wide.push(id);seen.add(j.url)}
+  return false;
+ }
  seen.add(j.url);return true;
  });
- if(find&&facets.order==='Most recent')ids.sort((a,b)=>(job(b).posted||0)-(job(a).posted||0));
- if(find&&facets.order==='Company A–Z')ids.sort((a,b)=>job(a).co.localeCompare(job(b).co));
+ if(find&&facets.order==='Most recent')for(const group of [ids,wide])group.sort((a,b)=>(job(b).posted||0)-(job(a).posted||0));
+ if(find&&facets.order==='Company A–Z')for(const group of [ids,wide])group.sort((a,b)=>job(a).co.localeCompare(job(b).co));
+ if(find&&!facets.order&&query.trim()){
+ const priority=id=>job(id).title.toLowerCase().includes(query.trim().toLowerCase())?0:1;
+ for(const group of [ids,wide])group.sort((a,b)=>priority(a)-priority(b));
+ }
  const manage=find?`<div class="row">${db.feeds.length?button('refresh',ic('rotate-ccw')+'Refresh','link'):''}${db.feeds.length<boards.length?connectButton():''}${button('nav','Sources','link',5)}</div>`:'';
- return top+controls+`<section class="panel list"><div class="heading"><h2>${ids.length} ${screenId===3?'application':'job'}${ids.length===1?'':'s'}</h2>${manage}</div>${ids.slice(0,limit).map(row).join('')||empty(find&&!db.feeds.length?'Connect public feeds to search listings.':find&&loading?'Loading jobs…':screenId===3?'No applications tracked for this view.':screenId===2?'No saved jobs yet.':'No matching jobs. Try clearing a filter or checking connected sources.')}
- ${ids.length>limit?'<div class="setting">'+button('more','Show more','border')+'</div>':''}</section>`;
+ const total=ids.length+wide.length;
+ const more=total>limit?'<div class="setting">'+button('more','Show more','border')+'</div>':'';
+ const nearby=wide.slice(0,Math.max(0,limit-ids.length));
+ const broader=nearby.length?`<div class="setting"><div><h3>Remote · ${esc([...new Set(wide.map(id=>remoteScope(job(id),city)))].join(' / '))}</h3><p>These listings specify broader locations. Check the employer’s eligibility requirements.</p></div></div>${nearby.map(row).join('')}`:'';
+ const local=find&&city&&ids.length&&wide.length?'<div class="setting"><h3>Listed in '+esc(facets.city)+'</h3></div>':'';
+ const extra=find&&!source&&city&&!ids.length&&!loading?`<section class="panel form"><h3>Search directly in ${esc(facets.city)}</h3><p>No city-specific matches in the connected feeds. These links pass your keywords and location to each portal.</p>${cityLinks()}</section>`:'';
+ const none=!total?empty(find&&!db.feeds.length?'Connect public feeds to search listings.':find&&loading?'Loading jobs…':screenId===3?'No applications tracked for this view.':screenId===2?'No saved jobs yet.':'No matching listings in these feeds. Try a different filter.'):'';
+ return top+controls+`<section class="panel list"><div class="heading"><h2>${total} ${screenId===3?'application':'job'}${total===1?'':'s'}</h2>${manage}</div>${local}${ids.slice(0,limit).map(row).join('')}${none}${broader}${more}</section>${extra}`;
 }
 const area=(n,t,v='',rows=5)=>`<label>${t}<textarea name="${n}" rows="${rows}" maxlength="30000">${esc(v)}</textarea></label>`;
 function profile(){
@@ -364,9 +417,9 @@ document.addEventListener('change',async e=>{
  if($('#search')){query=$('#search').q.value;facets.city=$('#search').elements.city?.value||'';limit=30}render();
 });
 document.addEventListener('input',e=>{
- if(e.target.name==='q'&&screenId===1&&portals.includes(source)){
+ if(['q','city'].includes(e.target.name)&&screenId===1&&portals.includes(source)){
  const target=$('main .setting a');
- if(target)target.href=portalLinks(e.target.value)[source];
+ if(target)target.href=portalLinks($('#search').q.value,$('#search').elements.city?.value,mode==='Remote')[source];
  }
 });
 document.addEventListener('submit',e=>{
