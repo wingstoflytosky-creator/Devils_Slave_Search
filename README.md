@@ -4,7 +4,7 @@
 
 ## Job discovery
 
-The browser fetches public Greenhouse job lists from Groww, Stripe, Figma and Cloudflare. Opening a role retrieves the description on demand. Each request has a timeout and individual board failures leave other results available. Confirm availability on the original listing. Search uses job titles, company, location, work mode and descriptions already loaded. Ranking uses role keywords, preferred city and literal skill matches, with recency as the tiebreaker. A missing skill mention is not a disqualification.
+The dashboard starts with no personal records and only shows jobs you add, save or track. Opening Search Jobs or Job Sources fetches public Greenhouse job lists from Groww, Stripe, Figma and Cloudflare. Only listings with employer-supplied names, titles, IDs and HTTPS links are accepted. Opening a role retrieves the description on demand. Each request has a timeout and individual board failures leave other results available. Confirm availability on the original listing. Search uses job titles, company, location, work mode and descriptions already loaded. Ranking uses role keywords, preferred city and literal skill matches, with recency as the tiebreaker. A missing skill mention is not a disqualification.
 
 Add a job by hand to track listings from other portals. External links open in a new tab. Application stages are personal notes, never proof of submission.
 

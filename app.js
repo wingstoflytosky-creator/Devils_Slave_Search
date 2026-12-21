@@ -12,12 +12,12 @@ function dialog(t,html){
  if(!modal.open)modal.showModal();
  modal.scrollTop=0;
 }
-function go(n){limit=30;screenId=Number(n);filter='';if(screenId!==1)query=mode=source='';modal.close();document.body.classList.remove('open');render();window.scrollTo(0,0)}
+function go(n){limit=30;screenId=Number(n);filter='';if(screenId!==1)query=mode=source='';modal.close();document.body.classList.remove('open');render();window.scrollTo(0,0);if([1,5].includes(screenId)&&!loading&&!Object.keys(status).length)refresh()}
 
-const boards={groww:'Groww',stripe:'Stripe',figma:'Figma',cloudflare:'Cloudflare'};
+const boards=['groww','stripe','figma','cloudflare'];
 const portals=['LinkedIn','Naukri','Indeed','Other'];
 const key='career.local.v2';
-let db={profile:{name:'',role:'',location:'',skills:'',cv:''},records:{},events:[],providers:['OpenRouter','Groq','Google Gemini'],free:true,auto:true,selected:'OpenRouter',enabled:['OpenRouter']};
+let db={profile:{name:'',role:'',location:'',skills:'',cv:''},records:{},events:[],providers:['OpenRouter','Groq','Google Gemini'],free:true,auto:true,selected:'',enabled:[]};
 let persist=true,screenId=0,query='',source='',mode='',filter='',timer,limit=30,loading=false;
 try{db=JSON.parse(localStorage.getItem(key))||db}catch{persist=false}
 const records=db.records,live=new Map(),status={},detailCache=new Map();
@@ -44,7 +44,7 @@ function ranked(){
  }).sort((a,b)=>b.points-a.points||b.time-a.time).map(x=>x.id)
 }
 async function api(board,path=''){
- if(!Object.hasOwn(boards,board))throw Error();
+ if(!boards.includes(board))throw Error();
  const r=await fetch('https://boards-api.greenhouse.io/v1/boards/'+board+'/jobs'+path,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(15000)});
  if(!r.ok)throw Error();
  return r.json()
@@ -52,20 +52,22 @@ async function api(board,path=''){
 async function refresh(){
  if(loading)return; if($("#search input"))query=$("#search input").value;
  loading=true;render();
- await Promise.all(Object.entries(boards).map(async([board,co])=>{
+ await Promise.all(boards.map(async board=>{
  try{
  const {jobs}=await api(board);if(!Array.isArray(jobs))throw Error();
  const rows=[];
  for(const x of jobs){
- const url=safe(x.absolute_url);if(!url||!x.title||!Number.isSafeInteger(x.id))continue;
+ const url=safe(x.absolute_url),co=typeof x.company_name==='string'?x.company_name.trim():'';
+ if(!co||!url||!x.title?.trim()||!Number.isSafeInteger(x.id))continue;
+ if(x.application_deadline&&Date.parse(x.application_deadline)<Date.now())continue;
  const id=board+'-'+x.id,place=x.location?.name||'Location unspecified';
  const work=/hybrid/i.test(place)?'Hybrid':/remote/i.test(place)?'Remote':/on.site/i.test(place)?'On-site':'';
- rows.push([id,{id,co,title:x.title,place,work,url,time:Date.parse(x.updated_at)||0,board,source:co,desc:detailCache.get(id)||records[id]?.job.desc||''}]);
+ rows.push([id,{id,co,title:x.title,place,work,url,time:Date.parse(x.updated_at)||Date.parse(x.first_published)||0,board,source:co,desc:detailCache.get(id)||records[id]?.job.desc||''}]);
  }
  for(const [id,j] of live)if(j.board===board)live.delete(id);
  for(const [id,j] of rows)live.set(id,j);
  status[board]=rows.length;
- }catch{status[board]='Unavailable'}
+ }catch{for(const [id,j] of live)if(j.board===board)live.delete(id);status[board]='Unavailable'}
  }));
  loading=false;
  if([0,1,5].includes(screenId)){
@@ -80,22 +82,15 @@ function plain(s){
  return t.value.replace(/<\/?(p|br|li|h\d|div)\b[^>]*>/gi,'\n').replace(/<[^>]*>/g,'').replace(/\n\s*\n/g,'\n\n').trim().slice(0,18000);
 }
 function logo(co){
- if(['Figma','Stripe'].includes(co))return brandLogo(co);
  return `<span class="logo avatar">${esc(co.slice(0,2).toUpperCase())}</span>`;
-}
-
-function brandLogo(co){
- if(co==='Figma')return '<span class="logo figma"><svg width="23" height="32" viewBox="0 0 20 30"><path fill="#f24e1e" d="M10 0H5a5 5 0 0 0 0 10h5Z"/><path fill="#ff7262" d="M10 0h5a5 5 0 0 1 0 10h-5Z"/><path fill="#a259ff" d="M10 10H5a5 5 0 0 0 0 10h5Z"/><circle fill="#1abcfe" cx="15" cy="15" r="5"/><path fill="#0acf83" d="M10 20H5a5 5 0 1 0 5 5Z"/></svg></span>';
- if(co==='Stripe')return '<span class="logo stripe">S</span>';
- return `<span class="logo ${co.toLowerCase()}">${ic(co.toLowerCase())}</span>`;
 }
 function shell(){
  const item=([t,i],n)=>button('nav',ic(i)+t+(n===2?`<em>${savedIds().length}</em>`:''),screenId===n?'active':'',n);
  $('#side').innerHTML=`<div class="brand"><img src="assets/mark.svg" alt=""><div>Be My Slave<small>DEVIL’S AI</small></div></div>
  <nav><small>Workspace</small>${nav.slice(0,4).map(item).join('')}<hr><small>Account</small>${nav.slice(4).map((p,i)=>item(p,i+4)).join('')}</nav>
- <div class="foot">${button('nav',`<span class="avatar">${esc((db.profile.name||'My Profile').trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase())}</span><span class="self">${esc(db.profile.name||'Set up profile')}<span>${esc(db.profile.role)}</span></span>${ic('chevron-right')}`,'profile',4)}</div>`;
+ <div class="foot">${button('nav',`<span class="avatar">${db.profile.name.trim()?esc(db.profile.name.trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase()):ic('user-round')}</span><span class="self">${esc(db.profile.name||'Set up profile')}<span>${esc(db.profile.role)}</span></span>${ic('chevron-right')}`,'profile',4)}</div>`;
  $('header').innerHTML=`<div class="row">${mini('menu','menu','','Toggle navigation','mobile')}<b>${nav[screenId][0]}</b></div>
- <div class="row"><span class="sample">Local data</span>${mini('notices','bell','','Notifications','bell'+(db.read?'':' unread'))}</div>`;
+ <div class="row"><span class="sample">Local data</span>${mini('notices','bell','','Notifications','bell'+(db.events.length&&!db.read?' unread':''))}</div>`;
  document.title=nav[screenId][0]+' · Be My Slave';
 }
 function search(){
@@ -132,32 +127,34 @@ function render(){
  $('main').innerHTML=[dashboard,list,list,list,profile,platforms,settings][screenId]()+`<footer>${persist?'Data stays in this browser. Use Settings to export a backup.':'Storage unavailable. Changes last until reload.'}</footer>`;
 }
 function editEvent(id){
- const [date,time,title,co]=db.events[id]||[new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10),'10:00','',''];
+ const [date,time,title,co]=db.events[id]||['','','',''];
  dialog(id===''?'Add event':'Edit event',`<form id="editEvent" data-id="${id}">${field('title','Event title',title)}${field('company','Company',co)}<div class="row">${field('date','Date',date,'date') }${field('time','Time',time,'time')}</div><div class="actions">${id!==''?button('delete','Delete event','border',id):''}<button class="primary">Save event</button></div></form>`);
 }
 
 const savedIds=()=>Object.keys(records).filter(id=>records[id].saved);
 const tracked=()=>Object.keys(records).filter(id=>records[id].stage);
 const add=()=>button('add',ic('plus')+'Add job','primary');
-const info=()=>loading?'Checking employer boards…':live.size+' openings from '+Object.values(status).filter(n=>typeof n==='number').length+' of 4 employer boards';
+const info=()=>loading?'Checking employer boards…':live.size+' openings from '+Object.values(status).filter(n=>typeof n==='number').length+' of '+boards.length+' employer boards';
 function row(id){
  const j=job(id),r=records[id],star=r?.saved;
  return `<div class="job">${button('detail',logo(j.co)+`<span class="jobtext"><b>${esc(j.title)}</b><span>${esc(j.co)} · ${esc(j.place)}</span></span>`,'jobmain',id)}
- <div class="jobmeta">${r?.stage?button('track',esc(r.stage)+ic('chevron-down'),'chip',id):''}<span class="time">${j.manual?esc(j.source):live.has(id)?'Updated':'Saved copy'} · ${dateText(j.time)}</span></div>
+ <div class="jobmeta">${r?.stage?button('track',esc(r.stage)+ic('chevron-down'),'chip',id):''}<span class="time">${j.manual?esc(j.source):live.has(id)?'Employer listing':'Saved copy'}${j.time?' · '+dateText(j.time):''}</span></div>
  ${mini('bookmark','bookmark',id,(star?'Unsave ':'Save ')+j.title,star?'saved':'')}</div>`
 }
 function dashboard(){
- const counts=[live.size,savedIds().length,tracked().length,tracked().filter(k=>records[k].stage==='Interview').length];
- const metrics=[['Board jobs','sparkles'],['Saved jobs','bookmark'],['Applications','briefcase-business'],['Interviews','calendar-check']].map(([label,icon],i)=>button('stat',`<span class="metricicon">${ic(icon)}</span><span><strong>${counts[i]}</strong>${label}</span>`,'panel metric m'+i,i)).join('');
+ const mine=Object.keys(records).filter(id=>records[id].saved||records[id].stage||records[id].job.manual);
+ const counts=[mine.length,savedIds().length,tracked().length,tracked().filter(k=>records[k].stage==='Interview').length];
+ const metrics=[['My jobs','file-text'],['Saved jobs','bookmark'],['Applications','briefcase-business'],['Interviews','calendar-check']].map(([label,icon],i)=>button('stat',`<span class="metricicon">${ic(icon)}</span><span><strong>${counts[i]}</strong>${label}</span>`,'panel metric m'+i,i)).join('');
  const name=db.profile.name.trim().split(/\s+/)[0];
  return `<section class="hero"><div class="overline"><span></span>${dateText(Date.now())}</div>
  <h1>${name?'Welcome back, <i>'+esc(name)+'.</i>':'Find your <i>next role.</i>'}</h1>
- <p>${info()}</p>${search()}</section>
+ <p>Search live openings or add a job to your workspace.</p>${search()}</section>
  <div class="stats">${metrics}</div><div class="columns">
- <section class="panel"><div class="heading"><h2>${name?'Jobs for you':'Recent openings'}</h2>${button('nav','View all','link',1)}</div>
+ <section class="panel"><div class="heading"><h2>My jobs</h2></div>
  ${!name?'<div class="setting">'+button('nav','Set your role and skills to rank jobs','link',4)+'</div>':''}
- ${ranked().slice(0,5).map(row).join('')||empty(loading?'Loading openings…':'No openings loaded. Try Job Sources or add a listing.')}
- <div class="setting">${add()}${button('refresh','Refresh jobs','link')}</div></section>
+ ${mine.reverse().slice(0,limit).map(row).join('')||empty('Jobs you add, save or track will appear here.')}
+ ${mine.length>limit?button('more','Show more','link'):''}
+ <div class="setting">${add()}${button('nav','Browse openings','link',1)}</div></section>
  <section class="panel"><div class="heading"><h2>Schedule</h2>${mini('event','plus','','Add event','border')}</div>${events()}</section></div>`;
 }
 function list(){
@@ -166,9 +163,9 @@ function list(){
  const j=job(id),text=[j.title,j.co,j.place,j.work,j.tags,j.desc].join(' ').toLowerCase();
  return (!mode||mode===j.work)&&(!source||source===j.source)&&words.every(w=>text.includes(w));
  });
- const filters=screenId===1?`${search()}<div class="filters">${dropdown('mode','All work modes',['Remote','Hybrid','On-site'],mode)}${dropdown('source','All sources',[...Object.values(boards),...portals],source)}${button('resetfilters','Clear','link')}${button('refresh','Refresh','link')}</div>`:screenId===3?`<div class="filters">${dropdown('filter','All stages',stages,filter)}</div>`:'';
+ const filters=screenId===1?`${search()}<div class="filters">${dropdown('mode','All work modes',['Remote','Hybrid','On-site'],mode)}${dropdown('source','All sources',[...new Set(all().map(id=>job(id).source))].sort(),source)}${button('resetfilters','Clear','link')}${button('refresh','Refresh','link')}</div>`:screenId===3?`<div class="filters">${dropdown('filter','All stages',stages,filter)}</div>`:'';
  return intro(nav[screenId][0],['',info()+'. Search titles, companies, locations and loaded descriptions.','Bookmarked listings on this device.','Track your progress here. Submit applications on the employer’s site.'][screenId])+filters+
- `<section class="panel list"><div class="heading"><h2>${ids.length} ${screenId===3?'application':'job'}${ids.length===1?'':'s'}</h2>${add()}</div>${ids.slice(0,limit).map(row).join('')||empty('No results yet. Try another search or add a job.') }
+ `<section class="panel list"><div class="heading"><h2>${ids.length} ${screenId===3?'application':'job'}${ids.length===1?'':'s'}</h2>${add()}</div>${ids.slice(0,limit).map(row).join('')||empty(screenId===1&&loading?'Loading openings…':screenId===3?'No applications tracked for this view.':screenId===2?'No saved jobs yet.':'No matching jobs. Try another search or add a job.') }
  ${ids.length>limit?'<div class="setting">'+button('more','Show more','border')+'</div>':''}</section>`;
 }
 const area=(n,t,v='',rows=5)=>`<label>${t}<textarea name="${n}" rows="${rows}" maxlength="30000">${esc(v)}</textarea></label>`;
@@ -180,12 +177,12 @@ function profile(){
 }
 function platforms(){
  return intro('Job sources','Public job listings from Greenhouse. Searches run in your browser.')+
- `<section class="panel"><div class="heading"><h2>Employer boards</h2>${button('refresh','Refresh','link')}</div>${Object.entries(boards).map(([b,c])=>`<div class="setting"><b>${c}</b>${button('platform',loading?'Loading…':typeof status[b]==='number'?status[b]+' openings':'Unavailable','link',c)}</div>`).join('')}</section>
+ `<section class="panel"><div class="heading"><h2>Employer boards</h2>${button('refresh','Refresh','link')}</div>${loading?empty('Loading openings…'):[...new Set([...live.values()].map(j=>j.co))].sort().map(co=>`<div class="setting"><b>${esc(co)}</b>${button('platform',[...live.values()].filter(j=>j.co===co).length+' openings','link',esc(co))}</div>`).join('')||empty('No current listings available.')}</section>
  <section class="panel"><div class="heading"><h2>Other portals</h2>${add()}</div><div class="setting"><p>Open the portal, then add a listing by hand. Accounts are not connected.</p></div>
  ${[['LinkedIn','https://www.linkedin.com/jobs/'],['Naukri','https://www.naukri.com/'],['Indeed','https://in.indeed.com/']].map(([n,u])=>`<div class="setting">${n}${link(u,'Open portal')}</div>`).join('')}</section>`;
 }
 function addJob(){
- dialog('Add a job',`<form id="add">${field('title','Job title','') }${field('co','Company','')}${field('place','Location','Remote')}
+ dialog('Add a job',`<form id="add">${field('title','Job title','') }${field('co','Company','')}${field('place','Location','')}
  <label>Source<select name="source">${options(portals,'Other')}</select></label>
  <label>Work mode<select name="work">${options(['Unspecified','Remote','Hybrid','On-site'],'Unspecified')}</select></label>
  <label>Job link (optional)<input type="url" name="url" maxlength="2000" placeholder="https://"></label>${area('desc','Job description')}
@@ -223,7 +220,7 @@ function draft(id,kind){
  dialog(kind==='resume'?'Resume':'Cover letter',`<form id="draft" data-id="${id}" data-kind="${kind}"><p>Review this editable draft before using it. Saving also bookmarks the job.</p>${area('body','Draft',records[id]?.documents[kind]??content,13)}<div class="actions">${button('print','Print / PDF','border') }${button('download','Text file','border')}<button class="primary">Save draft</button></div>
  <p id="aiStatus">Checking for a local language model…</p></form>`);
  const statusNode=$('#aiStatus');
- localReady().then(ok=>statusNode.innerHTML=ok?button('ai','Suggest revisions on device','link'):'On-device AI unavailable. Template editing works offline.');
+ localReady().then(ok=>statusNode.innerHTML=ok?button('ai','Suggest revisions on device','link'):'On-device AI unavailable. You can edit the draft manually.');
 }
 async function localReady(){
  try{return await globalThis.LanguageModel?.availability()==='available'}catch{return false}
@@ -248,7 +245,7 @@ document.addEventListener('click',e=>{
  switch(a){
  case 'menu':document.body.classList.toggle('open');break;
  case 'nav':go(i);break;
- case 'stat':go([1,2,3,3][i]);if(i===3){filter='Interview';render()}break;
+ case 'stat':if(i===0){$('.columns').scrollIntoView({behavior:'smooth'});break}go([1,2,3,3][i]);if(i===3){filter='Interview';render()}break;
  case 'close':modal.close();break;
  case 'notices':db.read=true;save();$('.bell').classList.remove('unread');dialog('Schedule',events()+button('event','Add event','primary'));break;
  case 'bookmark':{
@@ -286,7 +283,7 @@ document.addEventListener('change',async e=>{
  if($('#profile'))$('#profile').elements.cv.value=text;return
  }
  if(id==='mode')mode=value;else if(id==='source')source=value;else if(id==='filter')filter=value;
- else if(['free','auto'].includes(id)){db[id]=checked;if(db.free)db.selected='OpenRouter';save()}else return;
+ else if(['free','auto'].includes(id)){db[id]=checked;if(db.free&&db.selected!=='OpenRouter')db.selected='';save()}else return;
  if($('#search'))query=$('#search').q.value;render();
 });
 document.addEventListener('submit',e=>{
@@ -309,5 +306,4 @@ document.addEventListener('submit',e=>{
  }
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape')document.body.classList.remove('open')});
-refresh();
-
+render();
