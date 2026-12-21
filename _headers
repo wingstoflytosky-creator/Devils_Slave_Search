@@ -3,4 +3,4 @@
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(), microphone=(), geolocation=()
   X-Robots-Tag: noindex, nofollow
-  Content-Security-Policy: default-src 'self'; connect-src https://boards-api.greenhouse.io; object-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; connect-src https://boards-api.greenhouse.io https://www.arbeitnow.com https://jobicy.com https://remoteok.com https://remotive.com https://api.ashbyhq.com https://api.lever.co; object-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'

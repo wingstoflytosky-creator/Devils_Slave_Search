@@ -4,14 +4,16 @@
 
 ## Job discovery
 
-The dashboard starts with no personal records and only shows jobs you add, save or track. In Job Sources, Connect all enables ten public Greenhouse employer feeds. Individual controls can remove or add feeds. Opening Search Jobs or Job Sources reloads the selected feeds on the next visit. Disconnecting stops future refreshes without deleting saved records. The seven external portal shortcuts open searches in a separate tab and never import account credentials. Only listings with employer-supplied names, titles, IDs and HTTPS links are accepted. Opening a role retrieves the description on demand. Each request has a timeout and individual board failures leave other results available. Confirm availability on the original listing. Search uses job titles, company, location, work mode and descriptions already loaded. Ranking uses role keywords, preferred city and literal skill matches, with recency as the tiebreaker. A missing skill mention is not a disqualification.
+The dashboard only shows saved and tracked records. Search Jobs reads 18 public feeds across Greenhouse, Lever, Ashby, Arbeitnow, Jobicy, Remote OK and Remotive. Public results are limited to published feed pages. Job Sources manages the selection. Aggregator feeds are cached locally for one hour, or six hours for Remotive, whose listings are delayed. Greenhouse details load when opened.
 
-Add a job by hand to track listings from other portals. External links open in a new tab. Application stages are personal notes, never proof of submission.
+Use the platform filter separately from the company filter. Work mode, employment type and seniority use available metadata and title cues. Missing data is excluded by the relevant filter. Salary disclosure is not currency conversion. Apply opens the original listing and does not mark anything as submitted.
+
+LinkedIn, Indeed, Naukri, Foundit, Shine, TimesJobs and Internshala are external search destinations. Selecting one shows its external search link. There is no scraping or credential collection. Previously saved manual entries remain accessible in the personal workspace.
 
 ## Documents and privacy
 
 Profiles accept pasted text or .txt and .md files. Templates use profile data and matched skills. An optional browser LanguageModel action appears on supported devices with an available model. Verify generated text before use. Export as text or print to PDF. Cloud provider preferences are local only. No API keys, account sessions or server-side AI calls.
 
-The current browser profile stores saved job snapshots, profile text, drafts, stages, events, notes and settings in localStorage under career.local.v2. The previous fictional demo data is separate. Avoid shared devices. Clearing site data removes these records. Settings exports a JSON copy for offline reference. No cross-device sync. The browser contacts Greenhouse for public job information and does not send profile text to those boards.
+The current browser profile stores saved job snapshots, profile text, drafts, stages, events, notes and settings in localStorage under career.local.v2. The previous fictional demo data is separate. Avoid shared devices. Clearing site data removes these records. Settings exports a JSON copy for offline reference. No cross-device sync. Public feeds receive no profile or CV text. External portal links include the entered query.
 
 Bundled asset notices are in [assets/licenses.txt](assets/licenses.txt).

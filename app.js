@@ -12,10 +12,15 @@ function dialog(t,html){
  if(!modal.open)modal.showModal();
  modal.scrollTop=0;
 }
-function go(n){limit=30;screenId=Number(n);filter='';if(screenId!==1)query=mode=source='';modal.close();document.body.classList.remove('open');render();window.scrollTo(0,0);if([1,5].includes(screenId)&&!loading&&db.feeds.some(b=>!(b in status)))refresh()}
+function go(n){limit=30;screenId=Number(n);filter='';if(screenId!==1)resetSearch();modal.close();document.body.classList.remove('open');render();window.scrollTo(0,0);if([1,5].includes(screenId)&&!loading&&db.feeds.some(b=>!(b in status)))refresh()}
 
 const employers={groww:'Groww',stripe:'Stripe',figma:'Figma',cloudflare:'Cloudflare',gitlab:'GitLab',mongodb:'MongoDB',airbnb:'Airbnb',datadog:'Datadog',coinbase:'Coinbase',rubrik:'Rubrik'};
+const greenhouse=Object.keys(employers);
+Object.assign(employers,{arbeitnow:'Arbeitnow',jobicy:'Jobicy',remoteok:'Remote OK',remotive:'Remotive',notion:'Notion · Ashby'});
+for(const [slug,company] of Object.entries(leverNames))employers[slug]=company+' · Lever';
 const boards=Object.keys(employers);
+let facets={};
+const resetSearch=()=>{query=source=mode='';facets={};limit=30};
 function portalLinks(term=''){
  const q=encodeURIComponent(term.trim());
  const slug=encodeURIComponent(term.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,''));
@@ -32,12 +37,14 @@ function portalLinks(term=''){
 function shortcuts(term){
  return '<div class="portals">'+Object.entries(portalLinks(term)).map(([n,u])=>link(u,n)).join('')+'</div>';
 }
-const portals=[...Object.keys(portalLinks()),'Other'];
+const portals=Object.keys(portalLinks());
 const key='career.local.v2';
 let db={profile:{name:'',role:'',location:'',skills:'',cv:''},records:{},events:[],providers:['OpenRouter','Groq','Google Gemini'],free:true,auto:true,selected:'',enabled:[]};
 let persist=true,screenId=0,query='',source='',mode='',filter='',timer,limit=30,loading=false;
 try{db=JSON.parse(localStorage.getItem(key))||db}catch{persist=false}
-db.feeds=boards.filter(b=>Array.isArray(db.feeds)&&db.feeds.includes(b));
+if(!Array.isArray(db.feeds)||(!db.feedVersion&&greenhouse.every(b=>db.feeds.includes(b))))db.feeds=boards.slice();
+db.feedVersion=2;
+db.feeds=boards.filter(b=>db.feeds.includes(b));
 const records=db.records,live=new Map(),status={},detailCache=new Map();
 const save=()=>{try{localStorage.setItem(key,JSON.stringify(db));persist=true}catch{persist=false}};
 function done(msg){save();modal.close();render();toast(persist?msg:'Browser storage unavailable. Edits are temporary.')}
@@ -62,7 +69,7 @@ function ranked(){
  }).sort((a,b)=>b.points-a.points||b.time-a.time).map(x=>x.id)
 }
 async function api(board,path=''){
- if(!boards.includes(board))throw Error();
+ if(!greenhouse.includes(board))throw Error();
  const r=await fetch('https://boards-api.greenhouse.io/v1/boards/'+board+'/jobs'+path,{credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(15000)});
  if(!r.ok)throw Error();
  return r.json()
@@ -87,15 +94,20 @@ async function refresh(which=db.feeds){
  loading=true;render();
  await Promise.all(which.map(async board=>{
  try{
+ let rows=[];
+ if(Object.hasOwn(networks,board)) rows=await publicRows(board);
+ else {
  const {jobs}=await api(board);if(!Array.isArray(jobs))throw Error();
- const rows=[];
  for(const x of jobs){
  const url=safe(x.absolute_url),co=typeof x.company_name==='string'?x.company_name.trim():'';
  if(!co||!url||!x.title?.trim()||!Number.isSafeInteger(x.id))continue;
  if(x.application_deadline&&Date.parse(x.application_deadline)<Date.now())continue;
  const id=board+'-'+x.id,place=x.location?.name||'Location unspecified';
- const work=/hybrid/i.test(place)?'Hybrid':/remote/i.test(place)?'Remote':/on.site/i.test(place)?'On-site':'';
- rows.push([id,{id,co,title:x.title,place,work,url,time:Date.parse(x.updated_at)||Date.parse(x.first_published)||0,board,source:co,desc:detailCache.get(id)||records[id]?.job.desc||''}]);
+ const meta=(x.metadata||[]).filter(m=>/workplace|work mode|employment type|job type|seniority/i.test(m.name)).map(m=>m.value).join(' ');
+ const workText=meta+' '+place+' '+x.title;
+ const work=/hybrid/i.test(workText)?'Hybrid':/remote/i.test(workText)?'Remote':/on.site/i.test(workText)?'On-site':'';
+ rows.push([id,{id,co,title:x.title,place,work,url,time:Date.parse(x.updated_at)||Date.parse(x.first_published)||0,board,source:'Greenhouse',posted:Date.parse(x.first_published)||0,type:jobType(meta+' '+x.title),level:levelOf(meta+' '+x.title),desc:detailCache.get(id)||records[id]?.job.desc||''}]);
+ }
  }
  for(const [id,j] of live)if(j.board===board)live.delete(id);
  for(const [id,j] of rows)live.set(id,j);
@@ -104,9 +116,9 @@ async function refresh(which=db.feeds){
  }));
  loading=false;
  if([0,1,5].includes(screenId)){
- const input=$('#search input');if(input)query=input.value;
- const active=input&&input===document.activeElement;
- render();if(active)$('#search input')?.focus();
+ const input=$('#search input');if(input){query=input.value;facets.city=$('#search').elements.city?.value||''}
+ const active=document.activeElement?.name;
+ render();if(active==='q'||active==='city')$('#search')?.elements[active]?.focus();
  }
 }
 function plain(s){
@@ -127,7 +139,7 @@ function shell(){
  document.title=nav[screenId][0]+' · Be My Slave';
 }
 function search(){
- return `<form class="search" id="search">${ic('search')}<input name="q" aria-label="Search jobs" placeholder="Role or location" value="${esc(query)}" maxlength="100"><button class="primary">Search jobs</button></form>`;
+ return `<form class="search" id="search">${ic('search')}<input name="q" aria-label="Search jobs" placeholder="Role, company or keyword" value="${esc(query)}" maxlength="100">${screenId===1&&!portals.includes(source)?`<input name="city" placeholder="City or country" aria-label="City or country" value="${esc(facets.city)}" maxlength="90">`:''}<button class="primary">Search jobs</button></form>`;
 }
 const empty=t=>`<div class="empty">${t}</div>`;
 function events(){
@@ -167,13 +179,16 @@ function editEvent(id){
 
 const savedIds=()=>Object.keys(records).filter(id=>records[id].saved);
 const tracked=()=>Object.keys(records).filter(id=>records[id].stage);
-const add=()=>button('add',ic('plus')+'Add job','primary');
-const info=()=>!db.feeds.length?'No public feeds connected':loading?'Checking employer boards…':live.size+' openings from '+Object.values(status).filter(n=>typeof n==='number').length+' of '+db.feeds.length+' connected feeds';
+
+const info=()=>!db.feeds.length?'No public feeds connected':loading?'Checking public feeds…':live.size+' openings from '+Object.values(status).filter(n=>typeof n==='number').length+' of '+db.feeds.length+' connected feeds';
 function row(id){
  const j=job(id),r=records[id],star=r?.saved;
- return `<div class="job">${button('detail',logo(j.co)+`<span class="jobtext"><b>${esc(j.title)}</b><span>${esc(j.co)} · ${esc(j.place)}</span></span>`,'jobmain',id)}
- <div class="jobmeta">${r?.stage?button('track',esc(r.stage)+ic('chevron-down'),'chip',id):''}<span class="time">${j.manual?esc(j.source):live.has(id)?'Employer listing':'Saved copy'}${j.time?' · '+dateText(j.time):''}</span></div>
- ${mini('bookmark','bookmark',id,(star?'Unsave ':'Save ')+j.title,star?'saved':'')}</div>`
+ const meta=[j.co,j.place,j.work,j.type,j.salary].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(' · ');
+ const posted=j.posted?'Posted '+dateText(j.posted):j.time?'Updated '+dateText(j.time):'';
+ const origin=safe(j.url)?`<a class="originLink" target="_blank" rel="noopener noreferrer" href="${esc(safe(j.url))}">${badge(j)}</a>`:badge(j);
+ return `<div class="job">${button('detail',logo(j.co)+`<span class="jobtext"><b>${esc(j.title)}</b><span>${esc(meta)}</span></span>`,'jobmain',id)}
+ <div class="jobmeta">${origin}${r?.stage?button('track',esc(r.stage)+ic('chevron-down'),'chip',id):''}<span class="time">${live.has(id)?posted:'Saved copy'}</span></div>
+ ${applyLink(j)}${mini('bookmark','bookmark',id,(star?'Unsave ':'Save ')+j.title,star?'saved':'')}</div>`;
 }
 function dashboard(){
  const mine=Object.keys(records).filter(id=>records[id].saved||records[id].stage||records[id].job.manual);
@@ -182,25 +197,44 @@ function dashboard(){
  const name=db.profile.name.trim().split(/\s+/)[0];
  return `<section class="hero"><div class="overline"><span></span>${dateText(Date.now())}</div>
  <h1>${name?'Welcome back, <i>'+esc(name)+'.</i>':'Find your <i>next role.</i>'}</h1>
- <p>Search live openings or add a job to your workspace.</p>${search()}</section>
+ <p>Search live openings and save the roles you want to track.</p>${search()}</section>
  <div class="stats">${metrics}</div><div class="columns">
  <section class="panel"><div class="heading"><h2>My jobs</h2></div>
  ${!name?'<div class="setting">'+button('nav','Set your role and skills to rank jobs','link',4)+'</div>':''}
- ${mine.reverse().slice(0,limit).map(row).join('')||empty('Jobs you add, save or track will appear here.')}
+ ${mine.reverse().slice(0,limit).map(row).join('')||empty('Jobs you save or track will appear here.')}
  ${mine.length>limit?button('more','Show more','link'):''}
- <div class="setting">${add()}${db.feeds.length?button('nav','Browse openings','link',1):button('nav','Connect job sources','link',5)}</div></section>
+ <div class="setting">${db.feeds.length?button('nav','Browse openings','link',1):button('nav','Connect job sources','link',5)}</div></section>
  <section class="panel"><div class="heading"><h2>Schedule</h2>${mini('event','plus','','Add event','border')}</div>${events()}</section></div>`;
 }
+const ages={'Last 24 hours':1,'Last 3 days':3,'Last 7 days':7,'Last 30 days':30};
+const facetsMap={age:['Date posted',Object.keys(ages)],type:['Job type',['Full-time','Part-time','Contract','Internship']],level:['Experience',['Entry level','Mid-level','Senior','Leadership']],pay:['Salary',['Salary disclosed']],order:['Best match',['Most recent','Company A–Z']]};
+function jobsFilters(){
+ const external=portals.includes(source);
+ const companies=[...new Set([...live.values()].map(j=>j.co))].sort();
+ const select=`<label class="select"><select aria-label="Job platform" id="source"><option value="">All platforms</option><optgroup label="In-app listings">${options(platformNames,source)}</optgroup><optgroup label="Search on portal">${options(portals,source)}</optgroup></select>${ic('chevron-down')}</label>`;
+ const extra=external?'':dropdown('mode','Work mode',['Remote','Hybrid','On-site'],mode)+Object.entries(facetsMap).map(([k,[label,values]])=>dropdown(k,label,values,facets[k])).join('')+dropdown('company','Company',companies,facets.company);
+ return `<section class="finder panel">${search()}<div class="filters">${select}${extra}${button('resetfilters','Clear all','link')}</div></section>`;
+}
 function list(){
- const words=query.trim().toLowerCase().split(/\s+/);
+ const words=query.trim().toLowerCase().split(/\s+/),find=screenId===1;
+ const external=find&&portals.includes(source);
+ const top=intro(nav[screenId][0],['',external?'Search directly on the selected portal.':info()+'. Filters use published details and job titles.','Bookmarked listings on this device.','Track your progress here. Apply on the original listing.'][screenId]);
+ const controls=find?jobsFilters():screenId===3?`<div class="filters">${dropdown('filter','All stages',stages,filter)}</div>`:'';
+ if(external)return top+controls+`<section class="panel"><div class="setting"><div><h2>${esc(source)}</h2><p>Results open on ${esc(source)}. This site has no direct feed for this portal.</p></div>${link(portalLinks(query)[source],'Search on '+source)}</div></section>`;
+ const seen=new Set();
  const ids=screenId===2?savedIds():screenId===3?tracked().filter(id=>!filter||records[id].stage===filter):ranked().filter(id=>{
- const j=job(id),text=[j.title,j.co,j.place,j.work,j.tags,j.desc].join(' ').toLowerCase();
- return (!mode||mode===j.work)&&(!source||source===j.source)&&words.every(w=>text.includes(w));
+ const j=live.get(id);if(!j||seen.has(j.url))return false;
+ const text=[j.title,j.co,j.place,j.work,j.tags,j.desc].join(' ').toLowerCase();
+ if(mode&&mode!==j.work||source&&source!==platformOf(j)||facets.company&&facets.company!==j.co||facets.pay&&!j.salary)return false;
+ if(facets.age&&(!j.posted||Date.now()-j.posted>ages[facets.age]*86400000))return false;
+ if(['type','level'].some(k=>facets[k]&&facets[k]!==j[k]))return false;
+ if(!words.every(w=>text.includes(w))||!String(j.place).toLowerCase().includes((facets.city||'').trim().toLowerCase()))return false;
+ seen.add(j.url);return true;
  });
- const filters=screenId===1?`${search()}<div class="filters">${dropdown('mode','All work modes',['Remote','Hybrid','On-site'],mode)}${dropdown('source','All sources',[...new Set(all().map(id=>job(id).source))].sort(),source)}${button('resetfilters','Clear','link')}${db.feeds.length?button('refresh','Refresh','link'):''}${db.feeds.length<boards.length?connectButton():''}${button('nav','Manage sources','link',5)}</div>
- <details class="panel portalsBox"><summary>Search on other job portals</summary><p>Opens the portal in a new tab with your submitted search terms. Sign in there if required.</p>${shortcuts(query)}</details>`:screenId===3?`<div class="filters">${dropdown('filter','All stages',stages,filter)}</div>`:'';
- return intro(nav[screenId][0],['',info()+'. Search titles, companies, locations and loaded descriptions.','Bookmarked listings on this device.','Track your progress here. Submit applications on the employer’s site.'][screenId])+filters+
- `<section class="panel list"><div class="heading"><h2>${ids.length} ${screenId===3?'application':'job'}${ids.length===1?'':'s'}</h2>${add()}</div>${ids.slice(0,limit).map(row).join('')||empty(screenId===1&&!db.feeds.length?'Select Connect all to search all ten public job feeds.':screenId===1&&loading?'Loading openings…':screenId===3?'No applications tracked for this view.':screenId===2?'No saved jobs yet.':'No matching jobs. Try another search or add a job.') }
+ if(find&&facets.order==='Most recent')ids.sort((a,b)=>(job(b).posted||0)-(job(a).posted||0));
+ if(find&&facets.order==='Company A–Z')ids.sort((a,b)=>job(a).co.localeCompare(job(b).co));
+ const manage=find?`<div class="row">${db.feeds.length?button('refresh',ic('rotate-ccw')+'Refresh','link'):''}${db.feeds.length<boards.length?connectButton():''}${button('nav','Sources','link',5)}</div>`:'';
+ return top+controls+`<section class="panel list"><div class="heading"><h2>${ids.length} ${screenId===3?'application':'job'}${ids.length===1?'':'s'}</h2>${manage}</div>${ids.slice(0,limit).map(row).join('')||empty(find&&!db.feeds.length?'Connect public feeds to search listings.':find&&loading?'Loading jobs…':screenId===3?'No applications tracked for this view.':screenId===2?'No saved jobs yet.':'No matching jobs. Try clearing a filter or checking connected sources.')}
  ${ids.length>limit?'<div class="setting">'+button('more','Show more','border')+'</div>':''}</section>`;
 }
 const area=(n,t,v='',rows=5)=>`<label>${t}<textarea name="${n}" rows="${rows}" maxlength="30000">${esc(v)}</textarea></label>`;
@@ -216,32 +250,25 @@ function platforms(){
  const co=[...live.values()].find(j=>j.board===b)?.co;
  const state=!connected?'Not connected':loading?'Checking…':typeof count==='number'?count+' openings':'Unavailable · retry with Refresh';
  return `<div class="setting"><div><b>${esc(employers[b])}</b><span class="time">${state}</span></div><div class="actions">
- ${co?button('platform','View jobs','link',esc(co)):''}
+ ${co?button('platform','View jobs','link',esc(leverNames[b]||networks[b]?.[0]||co)):''}
  ${button('feed',connected?'Disconnect':'Connect','border',b)}</div></div>`;
  }).join('');
- return intro('Job sources','Connect ten public employer feeds in one click. Your choices stay in this browser. No API keys or passwords are needed.')+
+ return intro('Job sources','Connect all public job feeds in one click. Your choices stay in this browser. No API keys or passwords are needed.')+
  `<section class="panel feeds"><div class="setting"><div><h2>Public job feeds</h2><p>${info()}</p></div>
  <div class="actions">${db.feeds.length?button('disconnectAll','Disconnect all','link'):''}
  ${db.feeds.length<boards.length?connectButton():button('refresh','Refresh','primary')}
  ${db.feeds.length?button('nav','Search jobs','border',1):''}</div></div>
  <div class="feedgrid">${cards}</div></section>
- <section class="panel portalsBox"><h2>Job portals</h2><p>These open separately. Use the portal’s own sign-in and add any listing you want to track.</p>${shortcuts('')}<div class="actions">${add()}</div></section>`;
-}
-function addJob(){
- dialog('Add a job',`<form id="add">${field('title','Job title','') }${field('co','Company','')}${field('place','Location','')}
- <label>Source<select name="source">${options(portals,'Other')}</select></label>
- <label>Work mode<select name="work">${options(['Unspecified','Remote','Hybrid','On-site'],'Unspecified')}</select></label>
- <label>Job link (optional)<input type="url" name="url" maxlength="2000" placeholder="https://"></label>${area('desc','Job description')}
- <button class="primary">Save job</button></form>`);
+ <section class="panel portalsBox"><h2>Job portals</h2><p>Search these sites directly. Sign in there if required.</p>${shortcuts('')}</section>`;
 }
 async function detail(id){
  const j=job(id),r=records[id];
- dialog('Job details',`<h3>${esc(j.title)}</h3><p>${esc(j.co)} · ${esc(j.place)} · ${esc(j.source)}</p>
- <div class="actions">${j.url?link(j.url,'Original listing'):''}${button('bookmark',r?.saved?'Unsave':'Save job','border',id)}${button('track',r?.stage?'Update status':'Track application','primary',id)}</div>
+ dialog('Job details',`<h3>${esc(j.title)}</h3><p>${esc(j.co)} · ${esc(j.place)} · ${badge(j)}</p><p>${esc([j.work,j.type,j.level,j.salary].filter(Boolean).join(' · '))}</p>
+ <div class="actions">${applyLink(j)}${button('bookmark',r?.saved?'Unsave':'Save job','border',id)}${button('track',r?.stage?'Update status':'Track application','primary',id)}</div>
  <div id="analysis"></div><div class="actions">${button('resume','Resume','border',id)}${button('letter','Cover letter','border',id)}${button('forget','Remove local data','link',id)}</div><p class="description" id="description"></p>`);
  const node=$('#description');
  node.textContent='Loading description…';
- if(!j.manual&&!j.desc&&db.feeds.includes(j.board)){
+ if(!j.manual&&!j.desc&&greenhouse.includes(j.board)&&db.feeds.includes(j.board)){
  try{
  const data=await api(j.board,'/'+id.split('-')[1]);j.desc=plain(data.content);detailCache.set(id,j.desc);
  if(records[id]){records[id].job=j;save()}
@@ -301,7 +328,7 @@ document.addEventListener('click',e=>{
  case 'remove':records[id].stage='';keep(id);done('Removed from tracker');break;
  case 'forget':dialog('Remove job data?',`<p>Deletes the bookmark, notes, drafts and application record. Public listings can still appear in search.</p>${button('erase','Remove local data','primary',id)}`);break;
  case 'erase':delete records[id];done('Local job data removed');break;
- case 'add':addJob();break;
+ 
  case 'more':limit+=30;render();break;
  case 'connectAll':chooseFeeds(boards);break;
  case 'disconnectAll':chooseFeeds([]);break;
@@ -309,8 +336,8 @@ document.addEventListener('click',e=>{
  case 'refresh':refresh();break;
  case 'event':editEvent(id);break;
  case 'delete':db.events.splice(i,1);done('Event deleted');break;
- case 'resetfilters':mode=query=source='';render();break;
- case 'platform':query=mode='';source=id;go(1);break;
+ case 'resetfilters':resetSearch();render();break;
+ case 'platform':resetSearch();if(platformNames.includes(id))source=id;else facets.company=id;go(1);break;
  case 'move':[db.providers[i-1],db.providers[i]]=[p,db.providers[i-1]];save();render();break;
  case 'enable':if(db.auto)db.enabled=db.enabled.includes(p)?db.enabled.filter(x=>x!==p):db.enabled.concat(p);else db.selected=p;save();render();break;
  case 'export':download('career-backup.json',JSON.stringify(db,null,2));break;
@@ -331,24 +358,23 @@ document.addEventListener('change',async e=>{
  const text=await file.text();if(text.length>30000)return toast('CV must be under 30,000 characters.');
  if($('#profile'))$('#profile').elements.cv.value=text;return
  }
- if(id==='mode')mode=value;else if(id==='source')source=value;else if(id==='filter')filter=value;
+ if(id==='mode')mode=value;else if(id==='source'){source=value;facets.company=''}else if(id==='filter')filter=value;
+ else if(id==='company'||Object.hasOwn(facetsMap,id))facets[id]=value;
  else if(['free','auto'].includes(id)){db[id]=checked;if(db.free&&db.selected!=='OpenRouter')db.selected='';save()}else return;
- if($('#search'))query=$('#search').q.value;render();
+ if($('#search')){query=$('#search').q.value;facets.city=$('#search').elements.city?.value||'';limit=30}render();
+});
+document.addEventListener('input',e=>{
+ if(e.target.name==='q'&&screenId===1&&portals.includes(source)){
+ const target=$('main .setting a');
+ if(target)target.href=portalLinks(e.target.value)[source];
+ }
 });
 document.addEventListener('submit',e=>{
  e.preventDefault();
  const f=e.target,v=Object.fromEntries(new FormData(f)),id=f.dataset.id;
  switch(f.id){
- case 'search':query=v.q;go(1);break;
+ case 'search':query=v.q;facets.city=v.city||'';go(1);break;
  case 'profile':db.profile=v;done('Profile saved');break;
- case 'add':{
- const url=safe(v.url);
- if(v.url&&!url){f.elements.url.setCustomValidity('Enter an HTTPS job link.');f.elements.url.reportValidity();f.elements.url.oninput=()=>f.elements.url.setCustomValidity('');return}
- const duplicate=url&&all().find(k=>job(k).url===url);
- if(duplicate){record(duplicate).saved=true;save();render();detail(duplicate);return}
- const k=crypto.randomUUID();
- records[k]={job:{...v,url,id:k,manual:true,time:Date.now()},stage:'',saved:true,documents:{},notes:''};
- done('Added to saved jobs');go(2);break}
  case 'track':Object.assign(record(id),{stage:v.stage,notes:v.notes});done('Application updated');break;
  case 'draft':{const r=record(id);r.documents[f.dataset.kind]=v.body;r.saved=true;done('Draft saved with job');break}
  case 'editEvent':db.events[id===''?db.events.length:Number(id)]=[v.date,v.time,v.title,v.company];db.events.sort((a,b)=>(a[0]+a[1]).localeCompare(b[0]+b[1]));db.read=false;done('Schedule updated');break;
