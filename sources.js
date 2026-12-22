@@ -11,9 +11,12 @@ const leverNames={meesho:'Meesho',cred:'CRED',paytm:'Paytm',drivetrain:'Drivetra
 for(const slug of Object.keys(leverNames))networks[slug]=['Lever','https://api.lever.co/v0/postings/'+slug+'?mode=json',60];
 networks.paytmpayments[1]+='&location=Kolkata%2C%20West%20Bengal';
 networks.ema=['Ashby','https://api.ashbyhq.com/posting-api/job-board/ema',60];
-const platformNames=['Greenhouse',...new Set(Object.values(networks).map(x=>x[0]))];
-const platformOf=j=>j.manual?(j.source||'Other'):(networks[j.board]?.[0]||'Greenhouse');
-const badges={'Remote OK':'RO',Greenhouse:'G',Jobicy:'J',Arbeitnow:'A',Remotive:'R',Ashby:'A',LinkedIn:'in',Indeed:'i',Naukri:'N'};
+const workerOrigin='https://bemyslaveworker.wingstoflytosky.workers.dev';
+const workerPlatforms={Himalayas:'himalayas',Jobicy:'jobicy',Lever:'lever',JSearch:'jsearch',LinkedIn:'linkedin',Indeed:'indeed',Naukri:'naukri'};
+const workerPortals=['LinkedIn','Indeed','Naukri'];
+const platformNames=['Greenhouse',...new Set(Object.values(networks).map(x=>x[0])),'Himalayas','JSearch',...workerPortals];
+const platformOf=j=>(j.manual||j.viaWorker)?(j.source||'Other'):(networks[j.board]?.[0]||'Greenhouse');
+const badges={'Remote OK':'RO',Greenhouse:'G',Jobicy:'J',Arbeitnow:'A',Remotive:'R',Ashby:'A',LinkedIn:'in',Indeed:'i',Naukri:'N',Himalayas:'H',JSearch:'JS',Lever:'L'};
 function badge(j){
  const name=platformOf(j),mark=badges[name]||name.slice(0,1);
  return '<span class="origin"><span aria-hidden="true" class="stamp s'+platformNames.indexOf(name)+'">'+esc(mark)+'</span>'+esc(name)+'</span>';
@@ -80,4 +83,28 @@ function levelOf(text){
  if(/\b(senior|sr|staff)\b/i.test(text))return 'Senior';
  if(/\b(mid|intermediate|ii)\b/i.test(text))return 'Mid-level';
  return '';
+}
+
+// The Worker receives only search parameters. Browser profile and credentials stay local.
+async function workerRows(input, signal){
+ const url=new URL('/api/search',workerOrigin);
+ url.search=new URLSearchParams({...input,limit:50});
+ const response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',signal});
+ const body=await response.json();
+ if(!body||!Array.isArray(body.providers)||!Array.isArray(body.jobs))throw Error('Worker unavailable');
+ const rows=new Map();
+ for(const raw of body.jobs.slice(0,50)){
+  if(!raw||typeof raw.id!=='string'||!raw.id||typeof raw.title!=='string'||!raw.title.trim()||typeof raw.co!=='string'||!raw.co.trim())continue;
+  const url=safe(raw.url);if(!url)continue;
+  if(Number(raw.expires)>0&&Number(raw.expires)<=Date.now())continue;
+  const field=(key,max=500)=>typeof raw[key]==='string'?raw[key].slice(0,max):'';
+  const id=/^[a-z0-9_-]+-[a-zA-Z0-9_.%~-]+$/.test(raw.id)&&raw.id.length<800?raw.id:'worker-'+encodeURIComponent(raw.id.slice(0,500));
+  const source=field('source',80)||'JSearch';
+  const board=field('board',40);
+  rows.set(id,{id,url,board,source,viaWorker:true,scope:field('scope',40),title:raw.title.slice(0,300),co:raw.co.slice(0,240),place:field('place',600)||'Location unspecified',work:field('work',40),time:Number(raw.time)||0,posted:Number(raw.posted)||0,desc:field('desc',14000),tags:field('tags'),salary:field('salary'),type:jobType(field('type')+' '+raw.title),level:levelOf(field('level')+' '+raw.title)});
+ }
+ return {rows,providers:body.providers,ok:response.ok&&body.ok===true,partial:body.partial===true};
+}
+function listingKey(value){
+ try{const u=new URL(value);for(const k of [...u.searchParams.keys()])if(k.startsWith('utm_'))u.searchParams.delete(k);u.hash='';return u.href}catch{return value}
 }

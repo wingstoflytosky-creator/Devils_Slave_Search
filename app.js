@@ -12,7 +12,7 @@ function dialog(t,html){
  if(!modal.open)modal.showModal();
  modal.scrollTop=0;
 }
-function go(n){limit=30;screenId=Number(n);filter='';if(screenId!==1)resetSearch();modal.close();document.body.classList.remove('open');render();window.scrollTo(0,0);if([1,5].includes(screenId)&&!loading&&db.feeds.some(b=>!(b in status)))refresh()}
+function go(n,forceSearch=false){limit=30;screenId=Number(n);filter='';if(screenId!==1)resetSearch();modal.close();document.body.classList.remove('open');render();window.scrollTo(0,0);if([1,5].includes(screenId)&&!loading&&db.feeds.some(b=>!(b in status)))refresh();if(screenId===1)runWorkerSearch(forceSearch)}
 
 const employers={groww:'Groww',stripe:'Stripe',figma:'Figma',cloudflare:'Cloudflare',gitlab:'GitLab',mongodb:'MongoDB',airbnb:'Airbnb',datadog:'Datadog',coinbase:'Coinbase',rubrik:'Rubrik',canonical:'Canonical'};
 const greenhouse=Object.keys(employers);
@@ -20,7 +20,7 @@ Object.assign(employers,{arbeitnow:'Arbeitnow',jobicy:'Jobicy',remoteok:'Remote 
 for(const [slug,company] of Object.entries(leverNames))employers[slug]=company+' · Lever';
 const boards=Object.keys(employers);
 let facets={};
-const resetSearch=()=>{query=source=mode='';facets={};limit=30};
+const resetSearch=()=>{query=source=mode='';facets={};limit=30;clearWorkerSearch()};
 function portalLinks(term='',city='',remote=false){
  const where=encodeURIComponent(city.trim());
  const citySlug=city.trim().toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
@@ -49,16 +49,18 @@ const additions=['drivetrain','paytmpayments','canonical','ema'];
 if(db.feedVersion===2&&boards.every(b=>additions.includes(b)||db.feeds.includes(b)))db.feeds=boards.slice();
 db.feedVersion=3;
 db.feeds=boards.filter(b=>db.feeds.includes(b));
-const records=db.records,live=new Map(),status={},detailCache=new Map();
+if(typeof db.workerEnabled!=='boolean')db.workerEnabled=db.feeds.length>0;
+const records=db.records,live=new Map(),status={},detailCache=new Map(),workerJobs=new Map();
+let workerState={phase:'idle',key:'',providers:[]},workerRequest;
 const save=()=>{try{localStorage.setItem(key,JSON.stringify(db));persist=true}catch{persist=false}};
 function done(msg){save();modal.close();render();toast(persist?msg:'Browser storage unavailable. Edits are temporary.')}
 const link=(url,label)=>`<a class="border" rel="noopener noreferrer" target="_blank" href="${esc(url)}">${esc(label)} ${ic('external-link')}</a>`;
 const safe=u=>{try{const a=new URL(u);return a.protocol==='https:'&&!a.username&&!a.password?a.href:''}catch{return ''}};
 const dateText=t=>new Date(t).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
 const skills=s=>[...new Set(s.toLowerCase().split(/[,;\n]/).map(x=>x.trim()).filter(Boolean))];
-const job=id=>live.get(id)||records[id]?.job;
+const job=id=>workerJobs.get(id)||live.get(id)||records[id]?.job;
 function record(id){return records[id]??={job:job(id),saved:false,notes:'',stage:'',documents:{}}}
-function all(){return [...new Set([...live.keys(),...Object.keys(records)])]}
+function all(){return [...new Set([...live.keys(),...workerJobs.keys(),...Object.keys(records)])]}
 function keep(id){const r=records[id];if(r&&!r.saved&&!r.stage&&!r.notes&&!Object.keys(r.documents).length&&!r.job.manual)delete records[id]}
 function matches(j){
  const content=(' '+[j.title,j.desc,j.tags].join(' ').toLowerCase().replace(/[^\p{L}\p{N}+#.]+/gu,' ')+' ').replace(/\.(?= )/g,'');
@@ -85,16 +87,17 @@ function chooseFeeds(next){
  delete status[board];
  for(const [id,j] of live)if(j.board===board)live.delete(id);
  }
- save();source='';limit=30;
+ save();source='';limit=30;clearWorkerSearch();
  if(!persist)toast('Browser storage is unavailable. This selection lasts until reload.');
  if(db.feeds.length)refresh(db.feeds.filter(b=>typeof status[b]!=='number'));
  else render();
+ if(screenId===1)runWorkerSearch();
 }
 function connectButton(){
  return button('connectAll',ic('plug')+'Connect all','primary');
 }
 async function refresh(which=db.feeds){
- if(loading)return; if($("#search input"))query=$("#search input").value;
+ if(loading)return;
  loading=true;render();
  await Promise.all(which.map(async board=>{
  try{
@@ -120,10 +123,62 @@ async function refresh(which=db.feeds){
  }));
  loading=false;
  if([0,1,5].includes(screenId)){
- const input=$('#search input');if(input){query=input.value;facets.city=$('#search').elements.city?.value||''}
- const active=document.activeElement?.name;
- render();if(active==='q'||active==='city')$('#search')?.elements[active]?.focus();
+ renderKeepingSearch();
  }
+}
+function renderKeepingSearch(){
+ const form=$('#search'),active=document.activeElement?.name;
+ const draft=form?{q:form.elements.q.value,city:form.elements.city?.value}:null;
+ render();
+ if(draft&&$('#search')){
+  const fields=$('#search').elements;
+  fields.q.value=draft.q;if(fields.city&&draft.city!==undefined)fields.city.value=draft.city;
+  if(active==='q'||active==='city')fields[active]?.focus();
+ }
+}
+function clearWorkerSearch(){
+ workerRequest?.abort();workerRequest=null;workerJobs.clear();
+ workerState={phase:'idle',key:'',providers:[]};
+}
+function workerInput(){
+ if(!db.workerEnabled||screenId!==1||!query.trim()||(source&&!Object.hasOwn(workerPlatforms,source)))return null;
+ return {q:query.trim(),location:(facets.city||'').trim().slice(0,80),mode:mode==='Remote'?'remote':mode==='Hybrid'||mode==='On-site'?'local':'all',source:source?workerPlatforms[source]:'all'};
+}
+async function runWorkerSearch(force=false){
+ const input=workerInput();
+ if(!input){clearWorkerSearch();if(screenId===1)renderKeepingSearch();return}
+ const key=JSON.stringify(input);
+ if(!force&&workerState.key===key)return;
+ clearWorkerSearch();
+ const controller=new AbortController();workerRequest=controller;
+ workerState={phase:'loading',key,providers:[]};renderKeepingSearch();
+ const timeout=setTimeout(()=>controller.abort(),18000);
+ try{
+  const reply=await workerRows(input,controller.signal);
+  if(workerRequest!==controller||screenId!==1)return;
+  for(const [id,j] of reply.rows)workerJobs.set(id,j);
+  workerState={phase:reply.ok?(reply.partial?'partial':'ok'):'failed',key,providers:reply.providers};
+ }catch{
+  if(workerRequest!==controller||screenId!==1)return;
+  workerState={phase:'failed',key,providers:[]};
+ }finally{
+  clearTimeout(timeout);
+  if(workerRequest===controller){workerRequest=null;if(screenId===1)renderKeepingSearch()}
+ }
+}
+function workerMessage(){
+ if(!db.workerEnabled)return 'Live search Worker disconnected.';
+ if(source&&!Object.hasOwn(workerPlatforms,source))return '';
+ if(!query.trim())return 'Enter a job keyword to search additional live sources.';
+ if(workerState.phase==='loading')return 'Searching live job sources…';
+ const providers=workerState.providers;
+ if(workerPortals.includes(source)&&providers.some(p=>p.name==='jsearch'&&p.status==='not_configured'))return 'In-app portal search needs a JSearch API key. Search directly on '+source+' below.';
+ if(workerState.phase==='failed'||workerState.phase==='partial'){
+  if(providers.some(p=>p.status==='not_configured')&&source==='JSearch')return 'JSearch needs an API key.';
+  return workerState.phase==='partial'?'Some live sources are unavailable. Showing available results.':'Live search unavailable. Showing any matching browser-feed results.';
+ }
+ if(workerState.phase==='ok')return workerJobs.size+' live search matches before filters and duplicate removal.'+(providers.some(p=>p.name==='jsearch'&&p.status==='not_configured')?' Additional portal search requires JSearch configuration.':'');
+ return '';
 }
 function plain(s){
  const t=document.createElement('textarea');
@@ -143,7 +198,7 @@ function shell(){
  document.title=nav[screenId][0]+' · Be My Slave';
 }
 function search(){
- return `<form class="search" id="search">${ic('search')}<input name="q" aria-label="Search jobs" placeholder="Role, company or keyword" value="${esc(query)}" maxlength="100">${screenId===1&&(!portals.includes(source)||['LinkedIn','Naukri','Indeed'].includes(source))?`<input name="city" placeholder="City or country" aria-label="City or country" value="${esc(facets.city)}" maxlength="90">`:''}<button class="primary">Search jobs</button></form>`;
+ return `<form class="search" id="search">${ic('search')}<input name="q" aria-label="Search jobs" placeholder="Role, company or keyword" value="${esc(query)}" maxlength="100">${screenId===1&&(!portals.includes(source)||['LinkedIn','Naukri','Indeed'].includes(source))?`<input name="city" placeholder="City or country" aria-label="City or country" value="${esc(facets.city)}" maxlength="80">`:''}<button class="primary">Search jobs</button></form>`;
 }
 const empty=t=>`<div class="empty">${t}</div>`;
 function events(){
@@ -191,7 +246,7 @@ function row(id){
  const posted=j.posted?'Posted '+dateText(j.posted):j.time?'Updated '+dateText(j.time):'';
  const origin=safe(j.url)?`<a class="originLink" target="_blank" rel="noopener noreferrer" href="${esc(safe(j.url))}">${badge(j)}</a>`:badge(j);
  return `<div class="job">${button('detail',logo(j.co)+`<span class="jobtext"><b>${esc(j.title)}</b><span>${esc(meta)}</span></span>`,'jobmain',id)}
- <div class="jobmeta">${origin}${r?.stage?button('track',esc(r.stage)+ic('chevron-down'),'chip',id):''}<span class="time">${live.has(id)?posted:'Saved copy'}</span></div>
+ <div class="jobmeta">${origin}${r?.stage?button('track',esc(r.stage)+ic('chevron-down'),'chip',id):''}<span class="time">${live.has(id)||workerJobs.has(id)?posted:'Saved copy'}</span></div>
  ${applyLink(j)}${mini('bookmark','bookmark',id,(star?'Unsave ':'Save ')+j.title,star?'saved':'')}</div>`;
 }
 function dashboard(){
@@ -207,15 +262,15 @@ function dashboard(){
  ${!name?'<div class="setting">'+button('nav','Set your role and skills to rank jobs','link',4)+'</div>':''}
  ${mine.reverse().slice(0,limit).map(row).join('')||empty('Jobs you save or track will appear here.')}
  ${mine.length>limit?button('more','Show more','link'):''}
- <div class="setting">${db.feeds.length?button('nav','Browse openings','link',1):button('nav','Connect job sources','link',5)}</div></section>
+ <div class="setting">${(db.feeds.length||db.workerEnabled)?button('nav','Browse openings','link',1):button('nav','Connect job sources','link',5)}</div></section>
  <section class="panel"><div class="heading"><h2>Schedule</h2>${mini('event','plus','','Add event','border')}</div>${events()}</section></div>`;
 }
 const ages={'Last 24 hours':1,'Last 3 days':3,'Last 7 days':7,'Last 30 days':30};
 const facetsMap={age:['Date posted',Object.keys(ages)],type:['Job type',['Full-time','Part-time','Contract','Internship']],level:['Experience',['Entry level','Mid-level','Senior','Leadership']],pay:['Salary',['Salary disclosed']],order:['Best match',['Most recent','Company A–Z']]};
 function jobsFilters(){
- const external=portals.includes(source);
- const companies=[...new Set([...live.values()].map(j=>j.co))].sort();
- const select=`<label class="select"><select aria-label="Job platform" id="source"><option value="">All platforms</option><optgroup label="In-app listings">${options(platformNames,source)}</optgroup><optgroup label="Search on portal">${options(portals,source)}</optgroup></select>${ic('chevron-down')}</label>`;
+ const external=portals.includes(source)&&!workerPortals.includes(source);
+ const companies=[...new Set([...live.values(),...workerJobs.values()].map(j=>j.co))].sort();
+ const select=`<label class="select"><select aria-label="Job platform" id="source"><option value="">All platforms</option><optgroup label="In-app listings">${options(platformNames,source)}</optgroup><optgroup label="Search on portal">${options(portals.filter(p=>!workerPortals.includes(p)),source)}</optgroup></select>${ic('chevron-down')}</label>`;
  const extra=external?'':dropdown('mode','Work mode',['Remote','Hybrid','On-site'],mode)+Object.entries(facetsMap).map(([k,[label,values]])=>dropdown(k,label,values,facets[k])).join('')+dropdown('company','Company',companies,facets.company);
  return `<section class="finder panel">${search()}<div class="filters">${select}${extra}${button('resetfilters','Clear all','link')}</div></section>`;
 }
@@ -231,6 +286,13 @@ function cityMatch(j,city){
 }
 function remoteScope(j,city){
  if(j.work!=='Remote'||!city)return '';
+ if(j.viaWorker&&j.scope==='remote-region'){
+  if(/\b(worldwide|anywhere|global|no country restriction listed)\b/i.test(j.place))return 'Worldwide / eligibility to verify';
+  if(indianCities.has(city)||city==='india'){
+   if(/\bindia\b/i.test(j.place))return 'India';
+   if(/\b(apac|asia)\b/i.test(j.place))return 'Asia-Pacific / eligibility to verify';
+  }
+ }
  const locations=j.place.toLowerCase().split(/[;|•]/).map(normalPlace);
  const only=loc=>loc.replace(/\b(remote|home based|work from home|anywhere in|pan|fully)\b/g,'').trim();
  if(locations.some(l=>/^(worldwide|anywhere|global|anywhere in the world)$/.test(only(l))))return 'Worldwide';
@@ -256,23 +318,23 @@ function cityLinks(){
 }
 function list(){
  const words=query.trim().toLowerCase().split(/\s+/),find=screenId===1;
- const external=find&&portals.includes(source);
+ const external=find&&portals.includes(source)&&!workerPortals.includes(source);
  const top=intro(nav[screenId][0],['',external?'Search directly on the selected portal.':info()+'. Filters use published details and job titles.','Bookmarked listings on this device.','Track your progress here. Apply on the original listing.'][screenId]);
  const controls=find?jobsFilters():screenId===3?`<div class="filters">${dropdown('filter','All stages',stages,filter)}</div>`:'';
  if(external)return top+controls+`<section class="panel"><div class="setting"><div><h2>${esc(source)}</h2><p>Results open on ${esc(source)}. This site has no direct feed for this portal.</p></div>${link(portalLinks(query,facets.city,mode==='Remote')[source],'Search on '+source)}</div></section>`;
  const seen=new Set(),wide=[],city=normalPlace(facets.city||"");
  const ids=screenId===2?savedIds():screenId===3?tracked().filter(id=>!filter||records[id].stage===filter):ranked().filter(id=>{
- const j=live.get(id);if(!j||seen.has(j.url))return false;
+ const j=workerJobs.get(id)||live.get(id);if(!j||seen.has(listingKey(j.url)))return false;
 
- if(mode&&mode!==j.work||source&&source!==platformOf(j)||facets.company&&facets.company!==j.co||facets.pay&&!j.salary)return false;
+ if(mode&&mode!==j.work||source&&source!==platformOf(j)&&!(source==='JSearch'&&j.viaWorker&&j.board==='jsearch')||facets.company&&facets.company!==j.co||facets.pay&&!j.salary)return false;
  if(facets.age&&(!j.posted||Date.now()-j.posted>ages[facets.age]*86400000))return false;
  if(['type','level'].some(k=>facets[k]&&facets[k]!==j[k]))return false;
  if(!keywordMatch(j,words))return false;
  if(!cityMatch(j,city)){
-  if((!mode||mode==='Remote')&&remoteScope(j,city)){wide.push(id);seen.add(j.url)}
+  if((!mode||mode==='Remote')&&remoteScope(j,city)){wide.push(id);seen.add(listingKey(j.url))}
   return false;
  }
- seen.add(j.url);return true;
+ seen.add(listingKey(j.url));return true;
  });
  if(find&&facets.order==='Most recent')for(const group of [ids,wide])group.sort((a,b)=>(job(b).posted||0)-(job(a).posted||0));
  if(find&&facets.order==='Company A–Z')for(const group of [ids,wide])group.sort((a,b)=>job(a).co.localeCompare(job(b).co));
@@ -280,15 +342,17 @@ function list(){
  const priority=id=>job(id).title.toLowerCase().includes(query.trim().toLowerCase())?0:1;
  for(const group of [ids,wide])group.sort((a,b)=>priority(a)-priority(b));
  }
- const manage=find?`<div class="row">${db.feeds.length?button('refresh',ic('rotate-ccw')+'Refresh','link'):''}${db.feeds.length<boards.length?connectButton():''}${button('nav','Sources','link',5)}</div>`:'';
+ const manage=find?`<div class="row">${(db.feeds.length||db.workerEnabled)?button('refresh',ic('rotate-ccw')+'Refresh','link'):''}${db.feeds.length<boards.length||!db.workerEnabled?connectButton():''}${button('nav','Sources','link',5)}</div>`:'';
  const total=ids.length+wide.length;
+ const workerNote=find?workerMessage():'';
+ const direct=find&&workerPortals.includes(source)?'<div class="setting"><div><b>'+esc(source)+'</b><p>Open additional results on the original portal.</p></div>'+link(portalLinks(query,facets.city,mode==='Remote')[source],'Search on '+source)+'</div>':'';
  const more=total>limit?'<div class="setting">'+button('more','Show more','border')+'</div>':'';
  const nearby=wide.slice(0,Math.max(0,limit-ids.length));
  const broader=nearby.length?`<div class="setting"><div><h3>Remote · ${esc([...new Set(wide.map(id=>remoteScope(job(id),city)))].join(' / '))}</h3><p>These listings specify broader locations. Check the employer’s eligibility requirements.</p></div></div>${nearby.map(row).join('')}`:'';
  const local=find&&city&&ids.length&&wide.length?'<div class="setting"><h3>Listed in '+esc(facets.city)+'</h3></div>':'';
- const extra=find&&!source&&city&&!ids.length&&!loading?`<section class="panel form"><h3>Search directly in ${esc(facets.city)}</h3><p>No city-specific matches in the connected feeds. These links pass your keywords and location to each portal.</p>${cityLinks()}</section>`:'';
- const none=!total?empty(find&&!db.feeds.length?'Connect public feeds to search listings.':find&&loading?'Loading jobs…':screenId===3?'No applications tracked for this view.':screenId===2?'No saved jobs yet.':'No matching listings in these feeds. Try a different filter.'):'';
- return top+controls+`<section class="panel list"><div class="heading"><h2>${total} ${screenId===3?'application':'job'}${total===1?'':'s'}</h2>${manage}</div>${local}${ids.slice(0,limit).map(row).join('')}${none}${broader}${more}</section>${extra}`;
+ const extra=find&&!source&&city&&!ids.length&&!loading&&workerState.phase!=='loading'?`<section class="panel form"><h3>Search directly in ${esc(facets.city)}</h3><p>No city-specific matches in the connected feeds. These links pass your keywords and location to each portal.</p>${cityLinks()}</section>`:'';
+ const none=!total?empty(find&&!db.feeds.length&&!db.workerEnabled?'Connect public feeds to search listings.':find&&(loading||workerState.phase==='loading')?'Loading jobs…':screenId===3?'No applications tracked for this view.':screenId===2?'No saved jobs yet.':'No matching listings in these feeds. Try a different filter.'):'';
+ return top+controls+`<section class="panel list"><div class="heading"><h2>${total} ${screenId===3?'application':'job'}${total===1?'':'s'}</h2>${manage}</div>${workerNote?'<div class="setting"><p role="status">'+esc(workerNote)+'</p></div>':''}${direct}${local}${ids.slice(0,limit).map(row).join('')}${none}${broader}${more}</section>${extra}`;
 }
 const area=(n,t,v='',rows=5)=>`<label>${t}<textarea name="${n}" rows="${rows}" maxlength="30000">${esc(v)}</textarea></label>`;
 function profile(){
@@ -308,10 +372,10 @@ function platforms(){
  }).join('');
  return intro('Job sources','Connect all public job feeds in one click. Your choices stay in this browser. No API keys or passwords are needed.')+
  `<section class="panel feeds"><div class="setting"><div><h2>Public job feeds</h2><p>${info()}</p></div>
- <div class="actions">${db.feeds.length?button('disconnectAll','Disconnect all','link'):''}
- ${db.feeds.length<boards.length?connectButton():button('refresh','Refresh','primary')}
- ${db.feeds.length?button('nav','Search jobs','border',1):''}</div></div>
- <div class="feedgrid">${cards}</div></section>
+ <div class="actions">${(db.feeds.length||db.workerEnabled)?button('disconnectAll','Disconnect all','link'):''}
+ ${(db.feeds.length<boards.length||!db.workerEnabled)?connectButton():button('refresh','Refresh','primary')}
+ ${(db.feeds.length||db.workerEnabled)?button('nav','Search jobs','border',1):''}</div></div>
+ <div class="feedgrid"><div class="setting"><div><b>Live job search Worker</b><span class="time">${db.workerEnabled?'Connected · runs when you search':'Disconnected'}</span></div>${button('toggleWorker',db.workerEnabled?'Disconnect':'Connect','border')}</div>${cards}</div></section>
  <section class="panel portalsBox"><h2>Job portals</h2><p>Search these sites directly. Sign in there if required.</p>${shortcuts('')}</section>`;
 }
 async function detail(id){
@@ -321,7 +385,7 @@ async function detail(id){
  <div id="analysis"></div><div class="actions">${button('resume','Resume','border',id)}${button('letter','Cover letter','border',id)}${button('forget','Remove local data','link',id)}</div><p class="description" id="description"></p>`);
  const node=$('#description');
  node.textContent='Loading description…';
- if(!j.manual&&!j.desc&&greenhouse.includes(j.board)&&db.feeds.includes(j.board)){
+ if(!j.manual&&!j.viaWorker&&!j.desc&&greenhouse.includes(j.board)&&db.feeds.includes(j.board)){
  try{
  const data=await api(j.board,'/'+id.split('-')[1]);j.desc=plain(data.content);detailCache.set(id,j.desc);
  if(records[id]){records[id].job=j;save()}
@@ -383,10 +447,11 @@ document.addEventListener('click',e=>{
  case 'erase':delete records[id];done('Local job data removed');break;
  
  case 'more':limit+=30;render();break;
- case 'connectAll':chooseFeeds(boards);break;
- case 'disconnectAll':chooseFeeds([]);break;
+ case 'connectAll':db.workerEnabled=true;chooseFeeds(boards);break;
+ case 'disconnectAll':db.workerEnabled=false;chooseFeeds([]);break;
+ case 'toggleWorker':db.workerEnabled=!db.workerEnabled;clearWorkerSearch();save();render();break;
  case 'feed':chooseFeeds(db.feeds.includes(id)?db.feeds.filter(b=>b!==id):db.feeds.concat(id));break;
- case 'refresh':refresh();break;
+ case 'refresh':if(screenId===1&&$('#search')){query=$('#search').elements.q.value;facets.city=$('#search').elements.city?.value||''}refresh();if(screenId===1)runWorkerSearch(true);break;
  case 'event':editEvent(id);break;
  case 'delete':db.events.splice(i,1);done('Event deleted');break;
  case 'resetfilters':resetSearch();render();break;
@@ -414,19 +479,19 @@ document.addEventListener('change',async e=>{
  if(id==='mode')mode=value;else if(id==='source'){source=value;facets.company=''}else if(id==='filter')filter=value;
  else if(id==='company'||Object.hasOwn(facetsMap,id))facets[id]=value;
  else if(['free','auto'].includes(id)){db[id]=checked;if(db.free&&db.selected!=='OpenRouter')db.selected='';save()}else return;
- if($('#search')){query=$('#search').q.value;facets.city=$('#search').elements.city?.value||'';limit=30}render();
+ if($('#search')){query=$('#search').elements.q.value;facets.city=$('#search').elements.city?.value||'';limit=30}render();if(screenId===1)runWorkerSearch();
 });
 document.addEventListener('input',e=>{
  if(['q','city'].includes(e.target.name)&&screenId===1&&portals.includes(source)){
- const target=$('main .setting a');
- if(target)target.href=portalLinks($('#search').q.value,$('#search').elements.city?.value,mode==='Remote')[source];
+ const target=[...document.querySelectorAll('main .setting a')].find(a=>a.textContent.trim().startsWith('Search on '+source));
+ if(target)target.href=portalLinks($('#search').elements.q.value,$('#search').elements.city?.value,mode==='Remote')[source];
  }
 });
 document.addEventListener('submit',e=>{
  e.preventDefault();
  const f=e.target,v=Object.fromEntries(new FormData(f)),id=f.dataset.id;
  switch(f.id){
- case 'search':query=v.q;facets.city=v.city||'';go(1);break;
+ case 'search':query=v.q;facets.city=v.city||'';go(1,true);break;
  case 'profile':db.profile=v;done('Profile saved');break;
  case 'track':Object.assign(record(id),{stage:v.stage,notes:v.notes});done('Application updated');break;
  case 'draft':{const r=record(id);r.documents[f.dataset.kind]=v.body;r.saved=true;done('Draft saved with job');break}
